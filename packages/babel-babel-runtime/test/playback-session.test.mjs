@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readBabelPlaybackBindings, readBabelSessionState, readBabelTranscriptBindings, readBabelTurnIdentity, createBabelRowIdentityIndex } from '../src/index.mjs';
+import { readBabelPlaybackBindings, readBabelTrackBindings, readBabelSessionState, readBabelTranscriptBindings, readBabelTurnIdentity, createBabelRowIdentityIndex } from '../src/index.mjs';
 
 function fixture() {
   const counters = { props: 0, text: 0, selectors: [] };
@@ -442,4 +442,42 @@ test('playback lifetime predicate validates live refs and small recording metada
   const replacement = readBabelPlaybackBindings(model.document);
   model.editor.props.reviewActionId = 'task-new';
   assert.equal(replacement.isCurrent(), false);
+});
+
+test('playback and track capabilities survive UI commits but retire on native source replacement or remount', () => {
+  const model = fixture();
+  model.editor.props.mode = 'transcription';
+  model.editor.props.transcriptionChunkProcessedRecordings = [
+    { processedRecordingId: 'a', processedRecordingUrl: '/original-a.wav', speaker: 1 },
+    { processedRecordingId: 'b', processedRecordingUrl: '/original-b.wav', speaker: 2 }
+  ];
+  const controls = ['a', 'b'].map((id, index) => model.fiber({
+    track: { id, label: `Speaker ${index + 1}` }, collapsed: false, isSolo: false,
+    verticalZoom: 20, onToggleCollapse() {}, onToggleSolo() {}, onAdjustVerticalZoom() {}
+  }));
+  model.toolbar.sibling = controls[0];
+  controls[0].sibling = controls[1];
+  for (const control of controls) control.return = model.editor;
+  const playback = readBabelPlaybackBindings(model.document);
+  const tracks = readBabelTrackBindings(model.document);
+  assert.equal(playback.isCurrent(), true);
+  assert.equal(tracks.isCurrent(), true);
+  controls[0].props = { ...controls[0].props, collapsed: true, isSolo: true, verticalZoom: 40 };
+  model.editor.props.transcriptionChunkProcessedRecordings =
+    model.editor.props.transcriptionChunkProcessedRecordings.map(recording => ({ ...recording }));
+  assert.equal(playback.isCurrent(), true, 'state-only commits retain the same native source owner');
+  assert.equal(tracks.isCurrent(), true);
+  model.editor.props.transcriptionChunkProcessedRecordings[0].processedRecordingUrl = '/replacement-a.wav';
+  assert.equal(playback.isCurrent(), false);
+  assert.equal(tracks.isCurrent(), false);
+  playback.seekToTime(22);
+  assert.equal(model.registry.a.wavesurfer.time, 1, 'a retained seek cannot mutate a replacement source');
+  const currentPlayback = readBabelPlaybackBindings(model.document);
+  const currentTracks = readBabelTrackBindings(model.document);
+  const replacement = model.fiber({ ...model.editor.props }, model.editor.child);
+  replacement.memoizedState = model.editor.memoizedState;
+  replacement.return = model.root;
+  model.root.child = replacement;
+  assert.equal(currentPlayback.isCurrent(), false, 'same-task root remount is a new capability owner');
+  assert.equal(currentTracks.isCurrent(), false);
 });

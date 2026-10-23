@@ -35,7 +35,10 @@ current root's child/sibling links and reads current props, including same-task
 readonly changes and remounts. Missing components fail closed. Playback retains
 unchanged WaveSurfer membership, not clock samples; in-place source replacement
 and track removal are observed on the next read. Native seek/play/speed callbacks
-remain responsible for synchronized transport.
+remain responsible for synchronized transport. Retained callbacks reject a replaced
+root family, recording identity/URL, or wave membership before invoking the
+current committed handler. `zoomValue` is the native scalar and `setZoom(number[])`
+delegates to the task toolbar, not an arbitrary ancestor slider.
 `waveTracks` retains the actual registry key beside each waveform; consumers must
 not associate filtered/late-mounted waves with recordings by array position.
 Reassigning an existing wave to another key invalidates `isCurrent()`.
@@ -51,6 +54,21 @@ Current bindings distinguish `isEditing` (native `editingId`) from `isActive`.
 They require the current activation/deactivation/selection callbacks and retain
 native row-local Slate history separately from the global annotation history.
 Read-only authority still blocks Helper writes when native local-only editing is enabled.
+
+`readBabelTrackBindings().isCurrent()` uses the same root/task/source/membership
+authority while remaining valid across UI-only mute/collapse/filter/zoom commits.
+Consumers confirm those commits through `subscribeBabelEditorCommits`, not polling.
+Native `isSolo`/`onToggleSolo` currently represent mute state/toggle despite their
+names. Track IDs and waveform shadow hosts must match exactly; a visible peer is
+not a replacement for a retired requested track.
+
+Current native `controller.split(id, seconds, texts, sourceText)` returns the two
+created IDs or `null`; the transcript handler's Boolean result is a different
+contract. Plain text updates preserve confidence metadata. Word acknowledgement,
+warning assertions and occurrence-specific signal answers remain distinct native
+operations. The pinned recreation uses the 2026-10-23 editor (`20584`) and explicit
+current API descriptors; unsupported external requests still fail rather than
+simulating successful native mutations.
 
 
 The native-only `shared session and playback hot-path measurement` browser test

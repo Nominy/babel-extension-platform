@@ -20,6 +20,12 @@ export type BabelEditorCommitUnsubscribe = () => void;
 export declare function subscribeBabelEditorCommits(
   listener: BabelEditorCommitListener, documentRef?: Document
 ): BabelEditorCommitUnsubscribe;
+export interface BabelNativeAnnotationMetadata {
+  lowConfidenceResolved?: boolean;
+  assertedWarnings?: string[];
+  assertedWarningInstances?: Record<string, string>;
+  [key: string]: unknown;
+}
 export interface BabelNativeAnnotation {
   id: string;
   type: string;
@@ -27,6 +33,11 @@ export interface BabelNativeAnnotation {
   processedRecordingId: string | null;
   startTimeInSeconds: number | null;
   endTimeInSeconds: number | null;
+  reviewActionId?: string;
+  intensity?: number | null;
+  createdAt?: string;
+  updatedAt?: string;
+  metadata?: BabelNativeAnnotationMetadata | null;
   [key: string]: unknown;
 }
 export interface BabelNativeSessionState {
@@ -94,24 +105,52 @@ export interface BabelNativeTranscriptBindings {
   pendingTextById: Readonly<Record<string, string>>;
   tracks: readonly { id: string; label: string; [key: string]: unknown }[];
   panel: {
+    readOnly?: boolean;
+    mode?: string;
+    lockSegments?: boolean;
     onSave(): unknown;
     onChangeAnnotationContent(id: string, text: string): unknown;
     onChangeAnnotationTrack(id: string, trackId: string): unknown;
     onChangeAnnotationTime(id: string, time: { start?: number; end?: number }): unknown;
     onDeleteAnnotation(id: string): unknown;
     onMergeAnnotations(id: string, direction: 'above' | 'below'): unknown;
-    onCreateAnnotation(annotation: Partial<BabelNativeAnnotation>): unknown;
+    onCreateAnnotation(annotation: {
+      id?: string; type?: string; content?: string | null; processedRecordingId: string;
+      startTimeInSeconds: number; endTimeInSeconds: number; intensity?: number | null;
+    }): unknown;
     [key: string]: unknown;
   };
   transcript: {
     turns: readonly BabelNativeAnnotation[];
     editingId: string | null;
+    activeIds: ReadonlySet<string>;
+    readOnly: boolean;
+    lockSegments: boolean;
+    lowConfidence: {
+      acknowledgeWord(id: string, position: number): void;
+      getAcknowledgedIndices(id: string): number[];
+      getLowConfidenceIndices(id: string): number[];
+      getUnresolvedAnnotationIds(): string[];
+    };
     localEdits: boolean;
     handlers: {
       onActivate(id: string): unknown;
       onDeactivate(id: string): unknown;
       onSelect(annotation: BabelNativeAnnotation): unknown;
       onChangeText(id: string, text: string): unknown;
+      onChangeTime(id: string, time: { start?: number; end?: number }): void;
+      onChangeSpeaker(id: string, trackId: string): void;
+      onDelete(id: string): void;
+      onMergeUp(id: string): void;
+      onSplit(annotation: BabelNativeAnnotation, cursorOffset: number, sourceText: string): boolean;
+      onSeek(annotation: BabelNativeAnnotation): void;
+      onPlay(annotation: BabelNativeAnnotation): void;
+      onPlayFrom(annotation: BabelNativeAnnotation, seconds: number): void;
+      onJumpTo(id: string): void;
+      onSegmentsLocked(): void;
+      onConfirmWarnings(id: string, reason?: string): void;
+      onAnswerPrompt(id: string, prompt: unknown, answer: string): void;
+      onKeepWord(id: string, position: number): void;
       [key: string]: unknown;
     };
     [key: string]: unknown;
@@ -124,9 +163,18 @@ export interface BabelNativeTranscriptBindings {
     updateText(id: string, text: string): unknown;
     updateTime(id: string, time: { start?: number; end?: number }): unknown;
     updateTrack(id: string, trackId: string): unknown;
-    split(id: string, seconds: number, texts?: [string, string]): unknown;
+    /** Native returns the two new IDs, or null when absent/out of range.
+     * sourceText overrides the split/Undo source; omitted uses committed content. */
+    split(id: string, seconds: number, texts?: [string, string], sourceText?: string): [string, string] | null;
     remove(id: string): unknown;
     toggleWarningAssertion(id: string, reason?: string): unknown;
+    mergeUp(id: string): void;
+    acknowledgeWord(id: string, position: number): void;
+    answerSignalPrompt(id: string, prompt: unknown, answer: string): void;
+    jumpTo(id: string): void;
+    notifySegmentsLocked(): void;
+    playTurn(annotation: BabelNativeAnnotation): void;
+    playFrom(annotation: BabelNativeAnnotation, seconds: number): void;
     [key: string]: unknown;
   } | null;
   history: {
@@ -165,6 +213,8 @@ export interface BabelNativePlaybackBindings {
   seekToTime: ((seconds: number) => void) | null;
   togglePlayPause: (() => void) | null;
   setSpeed: ((speed: string) => void) | null;
+  zoomValue: number | null;
+  setZoom: ((value: number[]) => void) | null;
 }
 export declare function readBabelPlaybackBindings(documentRef?: Document): BabelNativePlaybackBindings | null;
 export declare function readBabelEditorState(documentRef?: Document): {
@@ -173,6 +223,7 @@ export declare function readBabelEditorState(documentRef?: Document): {
 } | null;
 export declare function readBabelTrackBindings(documentRef?: Document): {
   reviewActionId: string;
+  isCurrent(): boolean;
   tracks: Array<{
     id: string; label: string; collapsed: boolean; muted: boolean;
     toggleCollapsed(): void; toggleMuted(): void;

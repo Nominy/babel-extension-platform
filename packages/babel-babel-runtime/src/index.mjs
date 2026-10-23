@@ -842,36 +842,54 @@ export function readBabelPlaybackBindings(documentRef = document) {
   const membership = readEditorWaves(editor);
   const { waves, waveTracks } = membership;
   const recordingTracks = readRecordingTracks(editor.memoizedProps);
+  const recordingSources = editor.memoizedProps.transcriptionChunkProcessedRecordings.map(recording => recording.processedRecordingUrl);
   const transport = findLocatedDescendant(editor, isTransportProps)?.memoizedProps;
   const toolbar = findLocatedDescendant(editor, isToolbarProps, editor.memoizedProps.reviewActionId);
   const speedSelect = findLocatedDescendant(toolbar, isSpeedSelectProps)?.memoizedProps;
   const reviewActionId = editor.memoizedProps.reviewActionId;
+  function isCurrent() {
+    const current = findBabelEditorFiber(documentRef);
+    if ((current !== editor && current?.alternate !== editor) ||
+        current?.memoizedProps.reviewActionId !== reviewActionId || readEditorWaves(current) !== membership) return false;
+    const tracks = readRecordingTracks(current.memoizedProps);
+    const recordings = current.memoizedProps.transcriptionChunkProcessedRecordings;
+    if (tracks.length !== recordingTracks.length) return false;
+    for (let index = 0; index < tracks.length; index++) {
+      if (tracks[index].id !== recordingTracks[index].id || tracks[index].label !== recordingTracks[index].label ||
+          recordings[index].processedRecordingUrl !== recordingSources[index]) return false;
+    }
+    return true;
+  }
   return {
     reviewActionId,
     waves,
     waveTracks,
     recordingTracks,
-    isCurrent() {
-      const current = findBabelEditorFiber(documentRef);
-      if (current?.memoizedProps.reviewActionId !== reviewActionId || readEditorWaves(current) !== membership) return false;
-      const tracks = readRecordingTracks(current.memoizedProps);
-      if (tracks.length !== recordingTracks.length) return false;
-      for (let index = 0; index < tracks.length; index++) {
-        if (tracks[index].id !== recordingTracks[index].id || tracks[index].label !== recordingTracks[index].label) return false;
-      }
-      return true;
-    },
+    isCurrent,
     seekToTime: transport ? seconds => {
       const current = findBabelEditorFiber(documentRef);
-      if (!Number.isFinite(seconds) || current?.memoizedProps.reviewActionId !== reviewActionId) return;
+      if (!Number.isFinite(seconds) || !isCurrent()) return;
       // Resolve again if React committed since this command was obtained.
       const currentTransport = findLocatedDescendant(current, isTransportProps)?.memoizedProps;
       // A null recording leaves the selected turn unchanged; the native callback
       // still seeks all tracks through its own synchronization guard.
       currentTransport?.onSeekToAnnotation({ startTimeInSeconds: seconds, processedRecordingId: null });
     } : null,
-    togglePlayPause: transport?.onPlayPause ?? null,
-    setSpeed: speedSelect?.onValueChange ?? null
+    togglePlayPause: transport ? () => {
+      if (!isCurrent()) return;
+      return findLocatedDescendant(findBabelEditorFiber(documentRef), isTransportProps)?.memoizedProps.onPlayPause();
+    } : null,
+    setSpeed: speedSelect ? speed => {
+      if (!isCurrent()) return;
+      const current = findBabelEditorFiber(documentRef);
+      const currentToolbar = findLocatedDescendant(current, isToolbarProps, reviewActionId);
+      return findLocatedDescendant(currentToolbar, isSpeedSelectProps)?.memoizedProps.onValueChange(speed);
+    } : null,
+    zoomValue: Number.isFinite(toolbar?.memoizedProps.zoomValue) ? toolbar.memoizedProps.zoomValue : null,
+    setZoom: typeof toolbar?.memoizedProps.onZoomChange === 'function' ? value => {
+      if (!isCurrent() || !Array.isArray(value) || value.length !== 1 || !Number.isFinite(value[0])) return;
+      return findLocatedDescendant(findBabelEditorFiber(documentRef), isToolbarProps, reviewActionId)?.memoizedProps.onZoomChange(value);
+    } : null
   };
 }
 
@@ -880,6 +898,10 @@ export function readBabelPlaybackBindings(documentRef = document) {
 export function readBabelTrackBindings(documentRef = document) {
   const editor = findBabelEditorFiber(documentRef);
   if (!editor) return null;
+  const reviewActionId = editor.memoizedProps.reviewActionId, mode = editor.memoizedProps.mode;
+  const membership = readEditorWaves(editor);
+  const recordings = editor.memoizedProps.transcriptionChunkProcessedRecordings.map(recording =>
+    ({ id: recording.processedRecordingId, source: recording.processedRecordingUrl }));
   const tracks = editor.memoizedProps.transcriptionChunkProcessedRecordings.map(recording => {
     const props = findDescendant(editor, props =>
       props?.track?.id === recording.processedRecordingId &&
@@ -902,7 +924,16 @@ export function readBabelTrackBindings(documentRef = document) {
       child.props.children.some(option => option?.props?.value === 'all'))
   )?.memoizedProps;
   return {
-    reviewActionId: editor.memoizedProps.reviewActionId, tracks,
+    reviewActionId, tracks,
+    isCurrent() {
+      const current = findBabelEditorFiber(documentRef);
+      if ((current !== editor && current?.alternate !== editor) ||
+          current?.memoizedProps.reviewActionId !== reviewActionId || current.memoizedProps.mode !== mode ||
+          readEditorWaves(current) !== membership) return false;
+      const sources = current.memoizedProps.transcriptionChunkProcessedRecordings;
+      return sources.length === recordings.length && sources.every((recording, index) =>
+        recording.processedRecordingId === recordings[index].id && recording.processedRecordingUrl === recordings[index].source);
+    },
     filterValue: filter?.value ?? null, setFilter: filter?.onValueChange ?? null
   };
 }

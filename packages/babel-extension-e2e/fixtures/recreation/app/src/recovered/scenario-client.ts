@@ -93,6 +93,9 @@ export async function requestProcedure<T = unknown>(
 }
 
 // Captured editor calls and their query utilities, not canned procedure responses.
+// Current native 20584 resolves QA mutation hooks before their handlers are invoked.
+// Their descriptors are explicit; invoking an unimplemented scenario procedure
+// still fails through the server's strict dispatcher, never a synthetic success.
 const procedures = [
   "annotations.getAnnotationDiffOverlay",
   "annotations.getAnnotationMetricsDiff",
@@ -114,6 +117,7 @@ const procedures = [
   "transcriptions.checkActiveClaimForQueue",
   "transcriptions.claimNextReviewActionFromReviewQueue",
   "transcriptions.claimReviewActionByProcessedTranscriptionId",
+  "transcriptions.claimTranscriptionErrorQaTask",
   "transcriptions.dropWorkerAction",
   "transcriptions.emitReviewActionEvents",
   "transcriptions.getAnnotationsByReviewActionId",
@@ -138,6 +142,7 @@ const procedures = [
   "transcriptions.submitAssessment",
   "transcriptions.submitPracticeAttempt",
   "transcriptions.submitTranscriptReviewAction",
+  "transcriptions.submitTranscriptionErrorLabel",
   "transcriptions.transitionToAssessment",
   "tts.getTagNamesByType",
   "worker.getProjectById",

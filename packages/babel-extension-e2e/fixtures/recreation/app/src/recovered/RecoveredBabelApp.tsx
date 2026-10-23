@@ -75,7 +75,10 @@ function nativeSnapshot(root: HTMLElement | null, editor: RecoveredEditorModule,
   while (pending.length) {
     const fiber = pending.pop()!;
     if (fiber.type === editor.RecoveredEditorWorkbench) workbench = fiber;
-    if (fiber.type === editor.RecoveredTranscriptPanel) panel = fiber.memoizedProps;
+    // Classic invokes the native panel on its owning wrapper Fiber and exposes
+    // that exact native component in props; do not read the outer context's drafts.
+    if ((fiber.type === editor.RecoveredTranscriptPanel || fiber.memoizedProps?.nativeType === editor.RecoveredTranscriptPanel)
+      && Array.isArray(fiber.memoizedProps?.annotations)) panel = fiber.memoizedProps;
     if (typeof fiber.memoizedProps?.isDiffMode === "boolean" && typeof fiber.memoizedProps?.onToggleDiffMode === "function") {
       diffMode = fiber.memoizedProps.isDiffMode;
     }
