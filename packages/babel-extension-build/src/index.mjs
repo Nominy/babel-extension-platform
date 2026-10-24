@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { access, readFile } from 'node:fs/promises';
+import { access, readFile, rm } from 'node:fs/promises';
 import { constants, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 import { createDeflateRaw } from 'node:zlib';
 import { build, context } from 'esbuild';
 
@@ -78,6 +78,14 @@ export async function buildExtension(config) {
   }));
 
   await config.prepare?.({ watch });
+  // JS entrypoints can also emit a CSS sidecar; remove both stale maps in release builds.
+  await Promise.all(tasks.filter((options) => !options.sourcemap && options.outfile).map(async (options) => {
+    const output = resolve(options.absWorkingDir ?? process.cwd(), options.outfile);
+    const sidecars = [`${output}.map`];
+    const extension = extname(output);
+    if (['.js', '.mjs', '.cjs'].includes(extension)) sidecars.push(`${output.slice(0, -extension.length)}.css.map`);
+    await Promise.all(sidecars.map((file) => rm(file, { force: true })));
+  }));
 
   if (watch) {
     const contexts = await Promise.all(tasks.map((options) => context(options)));

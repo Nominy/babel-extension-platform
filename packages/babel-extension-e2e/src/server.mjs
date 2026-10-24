@@ -271,6 +271,11 @@ export async function startScenarioServer(options = {}) {
       case 'transcriptions.getTtsOriginalScript': return state.ttsOriginalScript ?? null;
       case 'transcriptions.getTtsTranscriptionWords': return state.ttsTranscriptionWords ?? null;
       case 'transcriptions.getForeignTagDictionary': return state.foreignTagDictionary ?? { buildId: 'e2e-foreign-v1', language: 'RU', defaultVerdict: 'low', autoTag: [], entries: [] };
+      case 'transcriptions.getForeignCodeDictionary':
+        requireObject(body);
+        requireString(body.projectId, 'projectId');
+        if (body.projectId !== state.project.projectId) throw new HttpError(404, 'Project not found', 'NOT_FOUND');
+        return state.foreignCodeDictionary;
       case 'tts.getTagNamesByType': return state.ttsTagNames ?? [];
       case 'backgroundNoise.getNoiseEventsForRecordings': return state.noiseEvents ?? [];
       default: throw new HttpError(404, `Unknown E2E tRPC procedure: ${name}`, 'NOT_FOUND');

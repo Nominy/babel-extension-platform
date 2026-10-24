@@ -6,7 +6,7 @@ import { ready, audioReady } from './native-helpers.mjs';
 
 // Controlled model-output boundary, NOT an inference/model-quality test. Only
 // synthetic PCM16 output is supplied; Helper owns capture, validation, mix worker,
-// source replacement, HTMLAudioElement decode and native transport throughout.
+// source replacement, native WebAudio decode and native transport throughout.
 test.use({ extensions: ['helper'], scenario: 'baseline' });
 
 async function inspect(page) {
@@ -17,6 +17,7 @@ async function inspect(page) {
     return {
       state: window.__babelHelperAudioEnhancementBridge.getState(),
       annotations: snapshot.annotations,
+      listening: snapshot.listening,
       regions: snapshot.audio.tracks.map(track => ({ id: track.id, regions: track.regions })),
       tracks: bindings.waves.map(wave => {
         const media = wave.getMediaElement();
@@ -52,32 +53,30 @@ test('native enhancement handoff retains paused position and latest metadata-emp
     bundle: true, write: false, format: 'iife', globalName: 'EnhancementHandoffRuntime',
   });
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
-  // These are production patches on actual native waves, not replacements made
-  // by this spec. Own media descriptors distinguish Helper from native defaults.
-  const ownership = await page.evaluate(() => {
-    const bindings = window.EnhancementHandoffRuntime.readBabelPlaybackBindings();
-    if (!bindings?.seekToTime || !bindings.setSpeed) throw new Error('Native transport APIs unavailable');
-    return bindings.waves.map(wave => {
-      const media = wave.getMediaElement();
-      return {
-        htmlAudio: media instanceof HTMLAudioElement,
-        setSrc: Object.hasOwn(wave, 'setSrc'), setTime: Object.hasOwn(wave, 'setTime'),
-        currentTime: Boolean(Object.getOwnPropertyDescriptor(media, 'currentTime')?.set),
-        src: Boolean(Object.getOwnPropertyDescriptor(media, 'src')?.set),
-        volumeApi: typeof wave.setVolume, muteApi: typeof wave.setMuted,
-      };
-    });
-  });
-  expect(ownership).toEqual(Array.from({ length: 2 }, () => ({
-    htmlAudio: true, setSrc: true, setTime: true, currentTime: true, src: true,
-    volumeApi: 'function', muteApi: 'function',
-  })));
+  await page.waitForFunction(() => Boolean(window.__babelHelperPlaybackBridge));
+  const speedResult = await page.evaluate(() => new Promise((resolve, reject) => {
+    const id = 'native-handoff-speed';
+    const timeout = setTimeout(() => {
+      window.removeEventListener('babel-helper-playback-response', response);
+      reject(new Error('Helper speed acknowledgement timed out'));
+    }, 12000);
+    function response(event) {
+      if (event.detail?.id !== id) return;
+      clearTimeout(timeout);
+      window.removeEventListener('babel-helper-playback-response', response);
+      resolve(event.detail.result);
+    }
+    window.addEventListener('babel-helper-playback-response', response);
+    window.dispatchEvent(new CustomEvent('babel-helper-playback-request', {
+      detail: { id, operation: 'set-speed', payload: { speed: 1.25 } },
+    }));
+  }));
+  expect(speedResult).toMatchObject({ ok: true, previousSpeed: 1, nextSpeed: 1.25 });
   await page.evaluate(() => {
     const bindings = window.EnhancementHandoffRuntime.readBabelPlaybackBindings();
     bindings.waves.forEach((wave, index) => {
       wave.pause(); wave.setVolume(index ? 0.65 : 0.45); wave.setMuted(index === 1);
     });
-    bindings.setSpeed('1.25');
     bindings.seekToTime(4.5);
   });
   await expect.poll(async () => (await inspect(page)).tracks.every(track =>
@@ -130,22 +129,20 @@ test('native enhancement handoff retains paused position and latest metadata-emp
     expect(track.paused).toBe(true);
     expect(track.time).toBeCloseTo(4.5, 1);
     expect(track.mediaTime).toBeCloseTo(4.5, 1);
-    expect(track.readyState).toBeGreaterThanOrEqual(2);
   }
   await page.getByRole('button', { name: 'Play all tracks', exact: true }).click();
   await expect.poll(async () => (await inspect(page)).tracks.every(track => !track.paused && track.time > 4.5)).toBe(true);
+  await expect.poll(async () => (await inspect(page)).listening.percent).toBeGreaterThan(mixed.listening.percent);
   await page.evaluate(async () => {
     const bindings = window.EnhancementHandoffRuntime.readBabelPlaybackBindings();
-    window.enhancementHandoffEmptySeek = { fired: false, readyState: null };
+    window.enhancementHandoffEmptySeek = false;
     bindings.waves[0].getMediaElement().addEventListener('emptied', () => {
-      window.enhancementHandoffEmptySeek = {
-        fired: true, readyState: bindings.waves[0].getMediaElement().readyState,
-      };
+      window.enhancementHandoffEmptySeek = true;
       window.EnhancementHandoffRuntime.readBabelPlaybackBindings().seekToTime(6.25);
     }, { once: true });
     await window.__babelHelperAudioEnhancementBridge.selectStrength(0);
   });
-  expect(await page.evaluate(() => window.enhancementHandoffEmptySeek)).toEqual({ fired: true, readyState: 0 });
+  expect(await page.evaluate(() => window.enhancementHandoffEmptySeek)).toBe(true);
   await expect.poll(async () => {
     const current = await inspect(page);
     return current.state.status === 'ready' && current.state.strength === 0 &&
@@ -166,7 +163,7 @@ test('native enhancement handoff retains paused position and latest metadata-emp
   const evidencePath = testInfo.outputPath('native-enhancement-handoff-evidence.json');
   await writeFile(evidencePath, JSON.stringify({
     boundary: 'synthetic PCM16 mono output; not model quality or inference',
-    ownership, before, mixed, restored,
+    speedResult, before, mixed, restored,
   }, null, 2));
   await testInfo.attach('native-enhancement-handoff-evidence', { path: evidencePath, contentType: 'application/json' });
   await page.screenshot({ path: testInfo.outputPath('native-enhancement-handoff.png') });

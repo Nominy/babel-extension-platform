@@ -879,6 +879,7 @@ export function readBabelPlaybackBindings(documentRef = document) {
       if (!isCurrent()) return;
       return findLocatedDescendant(findBabelEditorFiber(documentRef), isTransportProps)?.memoizedProps.onPlayPause();
     } : null,
+    speedValue: Number.isFinite(toolbar?.memoizedProps.speedValue) ? toolbar.memoizedProps.speedValue : null,
     setSpeed: speedSelect ? speed => {
       if (!isCurrent()) return;
       const current = findBabelEditorFiber(documentRef);
@@ -905,12 +906,12 @@ export function readBabelTrackBindings(documentRef = document) {
   const tracks = editor.memoizedProps.transcriptionChunkProcessedRecordings.map(recording => {
     const props = findDescendant(editor, props =>
       props?.track?.id === recording.processedRecordingId &&
-      typeof props.onToggleCollapse === 'function' && typeof props.onToggleSolo === 'function'
+      typeof props.onToggleCollapse === 'function' && typeof props.onToggleMute === 'function'
     )?.memoizedProps;
     return props ? {
       id: props.track.id, label: props.track.label,
-      collapsed: props.collapsed, muted: props.isSolo,
-      toggleCollapsed: props.onToggleCollapse, toggleMuted: props.onToggleSolo,
+      collapsed: props.collapsed, muted: props.muted,
+      toggleCollapsed: props.onToggleCollapse, toggleMuted: props.onToggleMute,
       verticalZoom: props.verticalZoom, adjustVerticalZoom: props.onAdjustVerticalZoom
     } : null;
   });

@@ -104,6 +104,7 @@ export function createScenario(name = 'baseline', overrides = {}, baseURL = '') 
       ].join('\n'),
       mediaUrls: { 'turn-boundaries': `${baseURL}/style-guide/turn-boundaries.svg` },
     },
+    foreignCodeDictionary: { buildId: 'e2e-foreign-codes-v1', language: 'RU', usualCodes: [] },
     worker: { id: IDS.worker, name: 'Synthetic E2E Worker' },
     permissions: [{ reviewQueueId: IDS.queue, level: 2, tag: 'chunked' }, { reviewQueueId: `${IDS.queue.slice(0, -1)}8`, level: 2, tag: 'stitched' }],
     projectId: IDS.project, queueId: IDS.queue, action, referenceAction, readOnly, showTaskLookupModal: false, noWork: name === 'empty',

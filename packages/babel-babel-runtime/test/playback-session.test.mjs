@@ -63,10 +63,12 @@ test('warm session and playback reads avoid transcript traversal and text materi
   const model = fixture();
   const full = readBabelTranscriptBindings(model.document);
   assert.equal(full.pendingTextById.turn, 'Pending');
-  assert.ok(model.counters.props > 1000);
   assert.ok(model.counters.text > 0);
   const initial = readBabelPlaybackBindings(model.document);
   model.resetCounters();
+  Object.defineProperty(model.editor.child, 'props', {
+    get() { assert.fail('Warm playback reads must not traverse the unrelated transcript subtree'); }
+  });
   for (let index = 0; index < 100; index++) {
     assert.deepEqual(readBabelSessionState(model.document), { reviewActionId: 'task-a', readOnly: false });
     const playback = readBabelPlaybackBindings(model.document);
@@ -75,7 +77,6 @@ test('warm session and playback reads avoid transcript traversal and text materi
     assert.equal(playback.waves[0].getCurrentTime(), index, 'no playback clock is cached');
   }
   assert.equal(model.counters.text, 0);
-  assert.ok(model.counters.props < 2000, `warm reads visited ${model.counters.props} props`);
   assert.ok(model.counters.selectors.every(selector => !selector.includes('section')));
 });
 
@@ -452,8 +453,9 @@ test('playback and track capabilities survive UI commits but retire on native so
     { processedRecordingId: 'b', processedRecordingUrl: '/original-b.wav', speaker: 2 }
   ];
   const controls = ['a', 'b'].map((id, index) => model.fiber({
-    track: { id, label: `Speaker ${index + 1}` }, collapsed: false, isSolo: false,
-    verticalZoom: 20, onToggleCollapse() {}, onToggleSolo() {}, onAdjustVerticalZoom() {}
+    track: { id, label: `Speaker ${index + 1}` }, collapsed: false, muted: false,
+    verticalZoom: 20, onToggleCollapse() {},
+    onToggleMute() { controls[index].props.muted = !controls[index].props.muted; }, onAdjustVerticalZoom() {}
   }));
   model.toolbar.sibling = controls[0];
   controls[0].sibling = controls[1];
@@ -462,7 +464,12 @@ test('playback and track capabilities survive UI commits but retire on native so
   const tracks = readBabelTrackBindings(model.document);
   assert.equal(playback.isCurrent(), true);
   assert.equal(tracks.isCurrent(), true);
-  controls[0].props = { ...controls[0].props, collapsed: true, isSolo: true, verticalZoom: 40 };
+  assert.equal(tracks.tracks[0].muted, false);
+  tracks.tracks[0].toggleMuted();
+  assert.equal(readBabelTrackBindings(model.document).tracks[0].muted, true,
+    'the deployed mute callback and committed mute state belong to the requested lane');
+  assert.equal(readBabelTrackBindings(model.document).tracks[1].muted, false);
+  controls[0].props = { ...controls[0].props, collapsed: true, muted: true, verticalZoom: 40 };
   model.editor.props.transcriptionChunkProcessedRecordings =
     model.editor.props.transcriptionChunkProcessedRecordings.map(recording => ({ ...recording }));
   assert.equal(playback.isCurrent(), true, 'state-only commits retain the same native source owner');
