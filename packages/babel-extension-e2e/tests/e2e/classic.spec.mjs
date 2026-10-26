@@ -70,3 +70,33 @@ test('Classic keeps diagnostic indicators and hover details with inline issues h
   await indicator.hover();
   await expect(page.getByRole('tooltip')).toContainText('ASCII hyphen');
 });
+
+for (const mode of ['classic', 'split-horizontal', 'split-vertical']) {
+  test(`${mode} keeps error categorization native without changing the saved editor preference`, async ({ page, babel }, testInfo) => {
+    await ready(page);
+    const options = await babel.options('helper');
+    await options.locator('[data-role="editor-mode"]').selectOption(mode);
+    await expect(options.locator('[data-role="status"]')).toContainText('ready for your next dashboard refresh');
+
+    await test.step('Error category keeps native rows even with a custom editor registered', async () => {
+      // The category, not a particular project name or route, owns this restriction.
+      await babel.reset('readonly', { project: { category: 'error-categorization', name: 'renamed-project', projectName: 'renamed-project' } });
+      await ready(page);
+      await expect(page.locator('section[data-annotation-id="row-1"]')).toContainText(ORIGINAL);
+      await expect(page.locator('[data-babel-classic-row], [data-babel-split-pane]')).toHaveCount(0);
+      expect(await page.evaluate(() => window.__babelHelperEditorMode)).toBe(mode);
+      await testInfo.attach(`${mode}-native-only`, { body: await page.screenshot(), contentType: 'image/png' });
+    });
+
+    await test.step('Ordinary read-only review still uses the preferred custom editor', async () => {
+      await babel.reset('readonly');
+      await expect(page.locator(CLASSIC_ROW).locator('textarea')).toHaveValue(ORIGINAL);
+      await expect(page.locator(CLASSIC_ROW).locator('textarea')).not.toBeEditable();
+      await expect(page.locator('[data-babel-split-pane]')).toHaveCount(mode === 'classic' ? 0 : 2);
+      await expect(options.locator('[data-role="editor-mode"]')).toHaveValue(mode);
+      expect(await options.evaluate(async () => (await chrome.storage.local.get('settings')).settings.editorMode)).toBe(mode);
+    });
+
+    await options.close();
+  });
+}

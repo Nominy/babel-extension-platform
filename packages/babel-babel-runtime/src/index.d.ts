@@ -254,3 +254,5 @@ export { GRADER_PROTOCOL, GRADE_CATEGORIES, GRADE_PREFIXES, validGradeScores, gr
 export { AUDIO_ENHANCEMENT_PROTOCOL_VERSION, AUDIO_ENHANCEMENT_STATE_ATTRIBUTE, AUDIO_ENHANCEMENT_STATE_EVENT, AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_ACTIVE_RESPONSE, readAudioEnhancementState, isAudioEnhancementProgress, isAudioEnhancementStrength, type AudioEnhancementProgress, type AudioEnhancementCacheStatus, type AudioEnhancementState, type AudioEnhancementTrackMetadata, type AudioEnhancementChunk, type AudioEnhancementResult, type ActiveAudioRequest, type ActiveAudioTrack, type ActiveAudioResponse } from './audio-enhancement';
 export { acquireFeedbackDraftGate } from './feedback-draft';
 export type { FeedbackDraftGate, FeedbackDraftGateDiagnostics, FeedbackDraftCommit } from './feedback-draft';
+export * from './error-diff.mjs';
+export * from './error-task-state.mjs';

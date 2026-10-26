@@ -1005,3 +1005,5 @@ export function createPageBridge(config) {
 export { GRADER_PROTOCOL, GRADE_CATEGORIES, GRADE_PREFIXES, validGradeScores, gradingSnapshotKey } from './review-grading.mjs';
 export { AUDIO_ENHANCEMENT_PROTOCOL_VERSION, AUDIO_ENHANCEMENT_STATE_ATTRIBUTE, AUDIO_ENHANCEMENT_STATE_EVENT, AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_ACTIVE_RESPONSE, readAudioEnhancementState, isAudioEnhancementProgress, isAudioEnhancementStrength } from './audio-enhancement.mjs';
 export { acquireFeedbackDraftGate } from './feedback-draft.mjs';
+export { cropErrorDiffContext, cropAlignedErrorDiffContext, estimateErrorDiffClip, alignErrorDiffContext, ErrorDiffClipMiss, nextErrorDiffClip } from './error-diff.mjs';
+export { ERROR_TASK_CHANGE_EVENT, ERROR_TASK_CANCEL_EVENT, ERROR_TASK_STATE_EVENT, ERROR_TASK_STATE_ATTRIBUTE, ERROR_TASK_NATIVE_REQUEST, ERROR_TASK_NATIVE_RESPONSE, sameErrorTaskIdentity, validErrorDiffAlignment, readErrorTaskState, subscribeErrorTaskState } from './error-task-state.mjs';
