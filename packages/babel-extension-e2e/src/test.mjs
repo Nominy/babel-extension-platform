@@ -203,7 +203,9 @@ export const test = base.extend({
           // inference boundary unless a case explicitly selects real local GPU.
           audioEnhancementBackend: 'swarm',
           openRouterApiKey: 'e2e-placeholder-not-a-secret', model: _run.openrouterModel ?? 'e2e-placeholder-v1'
-        } : name === 'review' ? { backendBaseUrl: _run.apiURL, backendBaseUrlFallbacks: [] } : {};
+        } : name === 'review' ? { backendBaseUrl: _run.apiURL, backendBaseUrlFallbacks: [] }
+          // Unrelated journeys drive the editor directly; startup-check specs enable the default gate explicitly.
+          : name === 'helper' ? { startupCheck: { enabled: false } } : {};
         if (artifact.manifest.permissions?.includes('storage')) await mergeSettings(context, name, artifact, settings);
         else { const registration = await extensionOptions(context, name, artifact); await registration.close(); }
         if (artifact.manifest.background?.service_worker) {
