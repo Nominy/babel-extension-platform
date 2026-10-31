@@ -16,26 +16,20 @@ export async function loadCwsEnvironment(rootDir, explicitFilePath) {
     ? resolve(rootDir, explicitFilePath)
     : await findFirstReadableFile(rootDir, DEFAULT_ENV_FILES);
 
-  if (!filePath) {
-    return {
-      filePath: null,
-      format: null,
-      values: { ...process.env }
-    };
-  }
-
-  const source = await readFile(filePath, 'utf8');
-  const format = looksLikeLegacyDeployData(source) ? 'legacy-deploy-data' : 'dotenv';
-  const parsedValues = format === 'dotenv' ? parseDotenv(source) : parseLegacyDeployData(source);
-  const values = { ...process.env, ...parsedValues };
-
-  for (const [key, value] of Object.entries(parsedValues)) {
-    if (!(key in process.env)) {
-      process.env[key] = value;
+  if (filePath) {
+    const source = await readFile(filePath, 'utf8');
+    const format = looksLikeLegacyDeployData(source) ? 'legacy-deploy-data' : 'dotenv';
+    const parsedValues = format === 'dotenv' ? parseDotenv(source) : parseLegacyDeployData(source);
+    // Existing environment variables win, for publishing and secret setup alike.
+    for (const [key, value] of Object.entries(parsedValues)) {
+      if (!(key in process.env)) {
+        process.env[key] = value;
+      }
     }
+    return { filePath, format, values: { ...process.env } };
   }
 
-  return { filePath, format, values };
+  return { filePath: null, format: null, values: { ...process.env } };
 }
 
 export function parseItemUrl(itemUrl, label = 'CWS item URL') {
@@ -130,13 +124,13 @@ export async function runPublishCws(config) {
 
   const envFile = args.values.get('env-file') ?? args.values.get('file');
   const loaded = await loadCwsEnvironment(config.rootDir, envFile);
-  const manifest = await readManifest(resolve(config.rootDir, config.manifestPath ?? 'manifest.json'));
+  const manifest = await readManifest(resolve(config.rootDir, 'manifest.json'));
   const zipPath = resolve(
     config.rootDir,
     args.values.get('zip') ?? process.env.CWS_ZIP_PATH ?? config.defaultZipPath(manifest.version)
   );
   const publishType = normalizePublishType(args.values.get('publish-type') ?? process.env.CWS_PUBLISH_TYPE ?? 'DEFAULT_PUBLISH');
-  const skipReview = parseBoolean(args.values.get('skip-review') ?? process.env.CWS_SKIP_REVIEW ?? 'false');
+  const skipReview = readBooleanOption(args, 'skip-review', process.env.CWS_SKIP_REVIEW);
   const pollIntervalMs = parsePositiveInteger(
     args.values.get('poll-interval-ms') ?? process.env.CWS_POLL_INTERVAL_MS ?? '5000',
     'poll interval'
@@ -146,8 +140,7 @@ export async function runPublishCws(config) {
     'poll timeout'
   );
 
-  const cancelPending =
-    args.flags.has('cancel-pending') || parseBoolean(args.values.get('cancel-pending') ?? process.env.CWS_CANCEL_PENDING ?? 'false');
+  const cancelPending = readBooleanOption(args, 'cancel-pending', process.env.CWS_CANCEL_PENDING);
 
   const itemTarget = resolveItemTarget(loaded.filePath);
   await ensureReadableFile(zipPath);
@@ -358,7 +351,7 @@ export async function runSetupGithubSecrets(config) {
     );
   }
 
-  const clientId = values.CWS_CLIENT_ID?.trim() ?? (await resolveClientId(accessToken, loaded.filePath));
+  const clientId = values.CWS_CLIENT_ID?.trim() || (await resolveClientId(accessToken, loaded.filePath));
   const secrets = {
     CWS_CLIENT_ID: clientId,
     CWS_CLIENT_SECRET: clientSecret,
@@ -504,10 +497,11 @@ async function createZip(outPath, entries) {
     const stored = useDeflate ? compressed : raw;
     const nameBytes = Buffer.from(rel.replace(/\\/g, '/'), 'utf-8');
 
+    // General-purpose flag bit 11: names are UTF-8.
     const local = Buffer.alloc(30 + nameBytes.length);
     writeUInt32LE(local, 0x04034b50, 0);
     writeUInt16LE(local, 20, 4);
-    writeUInt16LE(local, 0, 6);
+    writeUInt16LE(local, 0x0800, 6);
     writeUInt16LE(local, method, 8);
     writeUInt16LE(local, dosTime, 10);
     writeUInt16LE(local, dosDate, 12);
@@ -523,7 +517,7 @@ async function createZip(outPath, entries) {
     writeUInt32LE(central, 0x02014b50, 0);
     writeUInt16LE(central, 20, 4);
     writeUInt16LE(central, 20, 6);
-    writeUInt16LE(central, 0, 8);
+    writeUInt16LE(central, 0x0800, 8);
     writeUInt16LE(central, method, 10);
     writeUInt16LE(central, dosTime, 12);
     writeUInt16LE(central, dosDate, 14);
@@ -767,11 +761,20 @@ function createCancelSubmissionUrl(publisherId, extensionId) {
 }
 
 function normalizePublishType(value) {
-  return String(value || 'DEFAULT_PUBLISH').trim().toUpperCase() === 'STAGED_PUBLISH' ? 'STAGED_PUBLISH' : 'DEFAULT_PUBLISH';
+  const normalized = String(value || 'DEFAULT_PUBLISH').trim().toUpperCase();
+  if (normalized !== 'DEFAULT_PUBLISH' && normalized !== 'STAGED_PUBLISH') {
+    throw new Error(`Unsupported publish type: ${value}. Expected DEFAULT_PUBLISH or STAGED_PUBLISH.`);
+  }
+  return normalized;
 }
 
 function parseBoolean(value) {
   return /^(1|true|yes)$/i.test(String(value || '').trim());
+}
+
+/** A bare `--name` flag means true; otherwise `--name VALUE` or the environment decides. */
+function readBooleanOption(args, name, environmentValue) {
+  return args.flags.has(name) || parseBoolean(args.values.get(name) ?? environmentValue ?? 'false');
 }
 
 function parsePositiveInteger(value, label) {
@@ -798,6 +801,10 @@ function ensureApiSuccess(payload, label) {
   const itemError = findDeepProperty(payload, 'itemError');
   if (itemError) {
     throw new Error(`Chrome Web Store ${label} failed.\n${formatJson(itemError)}`);
+  }
+  const uploadState = findDeepProperty(payload, 'uploadState');
+  if (typeof uploadState === 'string' && /(FAIL|ERROR|INVALID|REJECT|NOT_FOUND)/i.test(uploadState)) {
+    throw new Error(`Chrome Web Store ${label} failed with uploadState=${uploadState}.\n${formatJson(payload)}`);
   }
 }
 

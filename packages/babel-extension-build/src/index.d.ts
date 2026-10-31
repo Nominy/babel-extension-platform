@@ -36,6 +36,7 @@ export declare function parseItemUrl(itemUrl: string, label?: string): {
   extensionId: string;
 };
 export declare function defineExtensionBuild(config: ExtensionBuildConfig): ExtensionBuildConfig;
+export declare function collectFiles(dir: string, base?: string): PackEntry[];
 export declare function buildExtension(config: ExtensionBuildConfig): Promise<unknown>;
 export declare function packExtension(config: {
   rootDir: string;
@@ -45,7 +46,6 @@ export declare function packExtension(config: {
 }): Promise<{ zipPath: string; zipName: string; sizeBytes: number }>;
 export declare function runPublishCws(config: {
   rootDir: string;
-  manifestPath?: string;
   defaultZipPath: (version: string) => string;
   usageZipLine: string;
 }): Promise<void>;
