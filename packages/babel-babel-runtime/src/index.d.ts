@@ -1,7 +1,5 @@
 export declare function isEditable(element: unknown): boolean;
 export declare function isVisible(element: unknown): boolean;
-export declare function normalizeText(element: unknown): string;
-export declare function setEditableValue(element: unknown, value: unknown): boolean;
 export declare function dispatchClick(element: unknown): void;
 export declare function sleep(milliseconds: number): Promise<void>;
 export declare function waitFor<T>(getValue: () => T | null, timeoutMs?: number, intervalMs?: number): Promise<T | null>;
@@ -11,8 +9,6 @@ export declare function registerDomLifecycle(
     root?: Node;
   }
 ): () => void;
-export declare function getReactInternalValue(element: unknown, prefix: string): unknown;
-export declare function getReactFiber(element: unknown): unknown;
 export declare function findBabelEditorFiber(documentRef?: Document): unknown;
 export type BabelEditorCommitListener = () => void;
 export type BabelEditorCommitUnsubscribe = () => void;
@@ -212,6 +208,7 @@ export interface BabelNativePlaybackBindings {
   waveTracks: ReadonlyArray<{ trackId: string; wave: BabelNativePlaybackBindings['waves'][number] }>;
   seekToTime: ((seconds: number) => void) | null;
   togglePlayPause: (() => void) | null;
+  speedValue: number | null;
   setSpeed: ((speed: string) => void) | null;
   zoomValue: number | null;
   setZoom: ((value: number[]) => void) | null;
@@ -234,8 +231,6 @@ export declare function readBabelTrackBindings(documentRef?: Document): {
   setFilter: ((trackId: string) => void) | null;
 } | null;
 export declare function parseBabelRoute(input?: string | URL): {
-  pathname: string;
-  searchParams: URLSearchParams;
   reviewActionId: string;
   isTranscriptionRoute: boolean;
 };
@@ -244,7 +239,6 @@ export declare function createPageBridge(config: {
   eventSource: string;
   injectScriptPath?: string;
   injectScriptDataset?: Record<string, string>;
-  postTarget?: string;
 }): {
   inject(): void;
   post(type: string, payload?: Record<string, unknown>): void;
@@ -252,7 +246,7 @@ export declare function createPageBridge(config: {
 };
 export { GRADER_PROTOCOL, GRADE_CATEGORIES, GRADE_PREFIXES, validGradeScores, gradingSnapshotKey, type GradeScore } from './review-grading';
 export { AUDIO_ENHANCEMENT_PROTOCOL_VERSION, AUDIO_ENHANCEMENT_STATE_ATTRIBUTE, AUDIO_ENHANCEMENT_STATE_EVENT, AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_ACTIVE_RESPONSE, readAudioEnhancementState, isAudioEnhancementProgress, isAudioEnhancementStrength, type AudioEnhancementProgress, type AudioEnhancementCacheStatus, type AudioEnhancementState, type AudioEnhancementTrackMetadata, type AudioEnhancementChunk, type AudioEnhancementResult, type ActiveAudioRequest, type ActiveAudioTrack, type ActiveAudioResponse } from './audio-enhancement';
-export { L0_TIMING_STATUS_VERSION, GOLD_DRAFTING_VERSION_ATTRIBUTE, L0_TIMING_STATUS_ATTRIBUTE, L0_TIMING_UPDATE_MESSAGE, L0_TIMING_REPLAY_REQUEST, isL0TimingStatusProgress, isL0TimingStatus, readL0TimingStatus, readGoldDraftingVersion, type L0TimingStatus, type L0TimingStatusProgress, type L0TimingReplayRequest } from './l0-timing-status';
+export { GOLD_DRAFTING_VERSION_ATTRIBUTE, L0_TIMING_STATUS_ATTRIBUTE, L0_TIMING_UPDATE_MESSAGE, L0_TIMING_REPLAY_REQUEST, readL0TimingStatus, readGoldDraftingVersion, type L0TimingStatus, type L0TimingStatusProgress, type L0TimingReplayRequest } from './l0-timing-status';
 export { acquireFeedbackDraftGate, readFeedbackDraftHooks, inspectFeedbackDraftCommit } from './feedback-draft';
 export type { FeedbackDraftGate, FeedbackDraftGateDiagnostics, FeedbackDraftCommit, FeedbackDraftHooks } from './feedback-draft';
 export * from './error-diff.mjs';

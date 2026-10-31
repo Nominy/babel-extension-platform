@@ -19,53 +19,6 @@ export function isVisible(element) {
   return rect.width > 0 && rect.height > 0;
 }
 
-export function normalizeText(element) {
-  if (!(element instanceof HTMLElement)) {
-    return '';
-  }
-
-  const rawText = typeof element.innerText === 'string' ? element.innerText : element.textContent || '';
-  return rawText.replace(/\s+/g, ' ').trim();
-}
-
-export function setEditableValue(element, value) {
-  if (!(element instanceof HTMLElement)) {
-    return false;
-  }
-
-  const nextValue = typeof value === 'string' ? value : String(value ?? '');
-  const prototype =
-    element instanceof HTMLTextAreaElement
-      ? HTMLTextAreaElement.prototype
-      : element instanceof HTMLInputElement
-        ? HTMLInputElement.prototype
-        : null;
-  const setter = prototype ? Object.getOwnPropertyDescriptor(prototype, 'value')?.set : null;
-
-  if (typeof setter === 'function') {
-    setter.call(element, nextValue);
-  } else if ('value' in element) {
-    element.value = nextValue;
-  } else {
-    return false;
-  }
-
-  try {
-    element.dispatchEvent(
-      new InputEvent('input', {
-        bubbles: true,
-        cancelable: false,
-        data: null,
-        inputType: 'insertText'
-      })
-    );
-  } catch {
-    element.dispatchEvent(new Event('input', { bubbles: true, cancelable: false }));
-  }
-
-  return true;
-}
-
 export function dispatchClick(element) {
   if (!(element instanceof HTMLElement)) {
     return;
@@ -127,24 +80,6 @@ export function registerDomLifecycle(ensureMounted, options = {}) {
   return () => {
     observer?.disconnect();
   };
-}
-
-export function getReactInternalValue(element, prefix) {
-  if (!(element instanceof HTMLElement)) {
-    return null;
-  }
-
-  for (const name of Object.getOwnPropertyNames(element)) {
-    if (typeof name === 'string' && name.startsWith(prefix)) {
-      return element[name];
-    }
-  }
-
-  return null;
-}
-
-export function getReactFiber(element) {
-  return getReactInternalValue(element, '__reactFiber$');
 }
 
 // Cache locations, not Fibers or their props. Every hit follows child/sibling
@@ -333,14 +268,11 @@ export function subscribeBabelEditorCommits(listener, documentRef = document) {
 export function readBabelEditorState(documentRef = document) {
   const props = findBabelEditorFiber(documentRef)?.memoizedProps;
   if (!props) return null;
+  const recordings = props.transcriptionChunkProcessedRecordings;
   return {
     reviewActionId: props.reviewActionId,
-    tracks: props.transcriptionChunkProcessedRecordings.map((recording, index) => ({
-      id: recording.processedRecordingId,
-      label: props.mode === 'annotation' ? `Recording ${index + 1}`
-        : recording.speaker !== null ? `Speaker ${recording.speaker}` : `Track ${index + 1}`,
-      audioUrl: recording.processedRecordingUrl ?? ''
-    }))
+    tracks: readRecordingTracks(props).map((track, index) =>
+      ({ ...track, audioUrl: recordings[index].processedRecordingUrl ?? '' }))
   };
 }
 
@@ -944,18 +876,13 @@ export function parseBabelRoute(
 ) {
   const origin = typeof window !== 'undefined' ? window.location.origin : 'https://dashboard.babel.audio';
   const url = input instanceof URL ? input : new URL(String(input), origin);
-  const searchParams = new URLSearchParams(url.search || '');
-  const reviewActionId = searchParams.get('reviewActionId') || '';
   return {
-    pathname: url.pathname,
-    searchParams,
-    reviewActionId,
-    isTranscriptionRoute: /^\/transcription(?:\/|$)/.test(url.pathname || '')
+    reviewActionId: url.searchParams.get('reviewActionId') || '',
+    isTranscriptionRoute: /^\/transcription(?:\/|$)/.test(url.pathname)
   };
 }
 
 export function createPageBridge(config) {
-  const postTarget = config.postTarget ?? '*';
   return {
     inject() {
       if (!config.injectScriptPath) {
@@ -978,7 +905,7 @@ export function createPageBridge(config) {
           type,
           ...payload
         },
-        postTarget
+        '*'
       );
     },
     subscribe(type, listener) {
@@ -1004,7 +931,7 @@ export function createPageBridge(config) {
 }
 export { GRADER_PROTOCOL, GRADE_CATEGORIES, GRADE_PREFIXES, validGradeScores, gradingSnapshotKey } from './review-grading.mjs';
 export { AUDIO_ENHANCEMENT_PROTOCOL_VERSION, AUDIO_ENHANCEMENT_STATE_ATTRIBUTE, AUDIO_ENHANCEMENT_STATE_EVENT, AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_ACTIVE_RESPONSE, readAudioEnhancementState, isAudioEnhancementProgress, isAudioEnhancementStrength } from './audio-enhancement.mjs';
-export { L0_TIMING_STATUS_VERSION, GOLD_DRAFTING_VERSION_ATTRIBUTE, L0_TIMING_STATUS_ATTRIBUTE, L0_TIMING_UPDATE_MESSAGE, L0_TIMING_REPLAY_REQUEST, isL0TimingStatusProgress, isL0TimingStatus, readL0TimingStatus, readGoldDraftingVersion } from './l0-timing-status.mjs';
+export { GOLD_DRAFTING_VERSION_ATTRIBUTE, L0_TIMING_STATUS_ATTRIBUTE, L0_TIMING_UPDATE_MESSAGE, L0_TIMING_REPLAY_REQUEST, readL0TimingStatus, readGoldDraftingVersion } from './l0-timing-status.mjs';
 export { acquireFeedbackDraftGate, readFeedbackDraftHooks, inspectFeedbackDraftCommit } from './feedback-draft.mjs';
 export { cropErrorDiffContext, cropAlignedErrorDiffContext, estimateErrorDiffClip, alignErrorDiffContext, segmentErrorDiffContext, ErrorDiffAlignmentMiss, ErrorDiffClipMiss, nextErrorDiffClip } from './error-diff.mjs';
 export { ERROR_TASK_CHANGE_EVENT, ERROR_TASK_CANCEL_EVENT, ERROR_TASK_STATE_EVENT, ERROR_TASK_STATE_ATTRIBUTE, ERROR_TASK_NATIVE_REQUEST, ERROR_TASK_NATIVE_RESPONSE, sameErrorTaskIdentity, validErrorDiffAlignment, readErrorTaskState, subscribeErrorTaskState } from './error-task-state.mjs';

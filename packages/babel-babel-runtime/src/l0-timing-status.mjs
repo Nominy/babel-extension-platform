@@ -1,4 +1,4 @@
-export const L0_TIMING_STATUS_VERSION = 1;
+const L0_TIMING_STATUS_VERSION = 1;
 /** Gold Drafting publishes its installed version on <html> as soon as its page script boots. */
 export const GOLD_DRAFTING_VERSION_ATTRIBUTE = 'data-babel-gold-drafting-version';
 /** Current word-timestamp availability for the active task, as JSON on <html>. */
@@ -17,14 +17,14 @@ function finiteCount(value) {
   return value === undefined || typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
-export function isL0TimingStatusProgress(value) {
+function isL0TimingStatusProgress(value) {
   return !!value && typeof value === 'object' && typeof value.phase === 'string' && value.phase.length > 0 &&
     value.phase.length <= 64 && finiteCount(value.completed) && finiteCount(value.total) &&
     (value.completed === undefined || value.total === undefined || value.completed <= value.total) &&
     ['lane', 'model', 'unit'].every(key => value[key] === undefined || typeof value[key] === 'string' && value[key].length <= 128);
 }
 
-export function isL0TimingStatus(value) {
+function isL0TimingStatus(value) {
   return !!value && typeof value === 'object' && value.version === L0_TIMING_STATUS_VERSION &&
     Number.isSafeInteger(value.revision) && value.revision >= 0 &&
     typeof value.reviewActionId === 'string' && value.reviewActionId.length > 0 &&
