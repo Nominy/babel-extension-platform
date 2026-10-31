@@ -34,19 +34,25 @@ function spanWords(words, start, end) {
   return { first, last };
 }
 
+function contextWindow({ text, start, end }, wordCount) {
+  const words = Array.from(text.matchAll(/\S+/gu), match =>
+    ({ start: match.index, end: match.index + match[0].length }));
+  const { first, last } = spanWords(words, start, end);
+  const from = Math.max(0, first - wordCount);
+  const to = Math.min(words.length, last + wordCount);
+  return {
+    left: from === 0 ? 0 : Math.min(start, words[from]?.start ?? start),
+    right: to === words.length ? text.length : Math.max(end, words[to - 1]?.end ?? end)
+  };
+}
+
 /** Crop only normalized presentation fields; native raw fields and metadata stay untouched. */
 export function cropErrorDiffContext(diff, wordCount = 10) {
   validateWordCount(wordCount);
   const result = { ...diff };
   for (const side of SIDES) {
     const { text, start, end } = readSide(diff, side);
-    const words = Array.from(text.matchAll(/\S+/gu), match =>
-      ({ start: match.index, end: match.index + match[0].length }));
-    const { first, last } = spanWords(words, start, end);
-    const from = Math.max(0, first - wordCount);
-    const to = Math.min(words.length, last + wordCount);
-    const left = from === 0 ? 0 : Math.min(start, words[from]?.start ?? start);
-    const right = to === words.length ? text.length : Math.max(end, words[to - 1]?.end ?? end);
+    const { left, right } = contextWindow({ text, start, end }, wordCount);
     const prefix = left > 0 ? '… ' : '';
     const suffix = right < text.length ? ' …' : '';
     result[`${side}NormalizedText`] = prefix + text.slice(left, right) + suffix;
@@ -131,6 +137,37 @@ function prepareWords(words, duration) {
 }
 
 /**
+ * A deliberately coarse fallback for a capture of the entire native segment.
+ * This identifies no word timing and makes no claim that the cropped text
+ * matches the ASR. Audio sample rounding may trim at most one 8 kHz sample.
+ */
+export function segmentErrorDiffContext(diff, words, clip, segment) {
+  validateClip(clip); validateClip(segment);
+  const sampleTolerance = 1 / 8000 + 1e-9;
+  if (segment.endSeconds - segment.startSeconds > 10 ||
+      clip.endSeconds - clip.startSeconds > 10 ||
+      clip.startSeconds > segment.startSeconds + sampleTolerance ||
+      clip.endSeconds < segment.endSeconds - sampleTolerance ||
+      clip.startSeconds < segment.startSeconds - sampleTolerance ||
+      clip.endSeconds > segment.endSeconds + sampleTolerance) {
+    throw new Error('Segment fallback requires a full bounded native segment capture');
+  }
+  prepareWords(words, clip.endSeconds - clip.startSeconds);
+  const asrText = words.map(word => word.text).join(' ');
+  if (!asrText.trim() || asrText.length > 16_000) throw new Error('Invalid segment ASR text');
+  const textWindow = {};
+  for (const name of SIDES) {
+    const side = readSide(diff, name);
+    const { left, right } = contextWindow(side, 10);
+    textWindow[`${name}Start`] = left;
+    textWindow[`${name}End`] = right;
+  }
+  return { diffStartSeconds: clip.startSeconds, diffEndSeconds: clip.endSeconds,
+    contextStartSeconds: clip.startSeconds, contextEndSeconds: clip.endSeconds,
+    textWindow, asrText, boundaryNote: 'segment-only' };
+}
+
+/**
  * Only matches shared by EVERY maximum monotonic exact-word alignment are
  * evidence. Prefix/suffix LCS tables follow the native L0 cut-boundary reader;
  * unlike playback interpolation, this path never synthesizes a word clock.
@@ -170,7 +207,14 @@ function stableWordMatches(tokens, timed, blocked) {
   return { map, count, best };
 }
 
-export class ErrorDiffClipMiss extends Error {
+export class ErrorDiffAlignmentMiss extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ErrorDiffAlignmentMiss';
+  }
+}
+
+export class ErrorDiffClipMiss extends ErrorDiffAlignmentMiss {
   constructor(direction, anchorStartSeconds, anchorEndSeconds) {
     super(`Unable to align diff: ASR evidence needs ${direction === 'after' ? 'later' : 'earlier'} context`);
     this.name = 'ErrorDiffClipMiss';
@@ -207,6 +251,18 @@ function fullTargetMatch(side) {
   }
   for (let i = side.first; i < side.last; i++) if (reverse[i] < 0) return null;
   return { from: reverse[side.first], to: reverse[side.last - 1] + 1 };
+}
+
+// A spoken insertion may have no lexical target on the other side. Its
+// independently matched context must not place the insertion elsewhere.
+function targetAgreesWithGap(target, side) {
+  for (let j = 0; j < side.matches.map.length; j++) {
+    const index = side.matches.map[j];
+    if (index < 0) continue;
+    if ((index < side.first && j >= target.from) ||
+        (index >= side.last && j < target.to)) return false;
+  }
+  return true;
 }
 
 function canShareContext(human, machine, direction) {
@@ -266,11 +322,15 @@ export function alignErrorDiffContext(diff, words, clip) {
     to = right + (inHighlight(right) ? 1 : 0);
     contextFrom = left; contextTo = right + 1;
   } else {
-    // An absent word/gap needs both shared flanks. A complete, uniquely mapped
-    // spoken replacement can still be timed at a source or crop boundary.
-    const targets = sides.every(side => side.first !== side.last) ? sides.map(fullTargetMatch).filter(Boolean) : [];
+    // A complete, uniquely mapped spoken target can be timed at a source or
+    // crop boundary, including an insertion opposite an explicit empty span.
+    const targets = sides.map(fullTargetMatch).filter(Boolean);
+    if (targets.length && sides.some(side => side.first === side.last &&
+        !targetAgreesWithGap(targets[0], side))) {
+      throw new ErrorDiffAlignmentMiss('Ambiguous diff alignment: spoken target conflicts with the other transcript');
+    }
     if (targets.length && targets.some(target => target.from !== targets[0].from || target.to !== targets[0].to)) {
-      throw new Error('Ambiguous diff alignment: transcript variants identify different spoken intervals');
+      throw new ErrorDiffAlignmentMiss('Ambiguous diff alignment: transcript variants identify different spoken intervals');
     }
     if (targets.length) {
       ({ from, to } = targets[0]);
@@ -291,23 +351,29 @@ export function alignErrorDiffContext(diff, words, clip) {
         }
       }
       if (sides.some(side => side.matches.best > side.matches.count)) {
-        throw new Error('Ambiguous diff alignment: maximum word alignments disagree');
+        throw new ErrorDiffAlignmentMiss('Ambiguous diff alignment: maximum word alignments disagree');
       }
-      throw new Error('Unable to align diff: no trustworthy enclosing word window');
+      throw new ErrorDiffAlignmentMiss('Unable to align diff: no trustworthy enclosing word window');
     }
   }
   const sharedItem = from === to && from > 0 && to < timed.length &&
     timed[from - 1].sourceIndex === timed[to].sourceIndex;
-  let start, end;
+  let start, end, boundaryNote;
   if (from < to) {
     start = timed[from].startSeconds; end = timed[from].endSeconds;
     for (let j = from + 1; j < to; j++) end = Math.max(end, timed[j].endSeconds);
   } else if (sharedItem) {
     start = timed[to].startSeconds; end = timed[to].endSeconds;
   } else {
-    if (from === 0 || to === timed.length) throw new Error('Unable to align a gap without two real word boundaries');
+    if (from === 0 || to === timed.length) throw new ErrorDiffAlignmentMiss('Unable to align a gap without two real word boundaries');
     start = timed[from - 1].endSeconds; end = timed[to].startSeconds;
-    if (end < start) throw new Error('Unable to align empty diff between overlapping ASR words');
+    if (end < start) {
+      // Overlapping provider timings cannot define a gap. Return the enclosing
+      // actual word intervals instead of inventing a precise boundary.
+      start = timed[from - 1].startSeconds;
+      end = Math.max(timed[from - 1].endSeconds, timed[to].endSeconds);
+      boundaryNote = 'overlapping-asr-words';
+    }
   }
   // Provider items may contain multiple lexical words. Keep the whole real item
   // in BOTH audio and text, rather than inventing an internal subword timestamp.
@@ -339,6 +405,6 @@ export function alignErrorDiffContext(diff, words, clip) {
   return {
     diffStartSeconds: clip.startSeconds + start, diffEndSeconds: clip.startSeconds + end,
     contextStartSeconds: clip.startSeconds + contextStart, contextEndSeconds: clip.startSeconds + contextEnd,
-    textWindow, asrText: asrParts.join(' ')
+    textWindow, asrText: asrParts.join(' '), ...(boundaryNote ? { boundaryNote } : {})
   };
 }

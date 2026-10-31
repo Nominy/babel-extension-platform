@@ -252,6 +252,20 @@ export async function startScenarioServer(options = {}) {
         requireString(body.projectId, 'projectId');
         if (body.projectId !== state.project.projectId) throw new HttpError(404, 'Project not found', 'NOT_FOUND');
         return state.projectStyleGuide;
+      case 'project.listProjectDocuments':
+      case 'project.getProjectDocument': {
+        requireObject(body);
+        requireString(body.projectId, 'projectId');
+        if (body.projectId !== state.project.projectId) throw new HttpError(404, 'Project not found', 'NOT_FOUND');
+        const guide = state.projectStyleGuide;
+        const document = guide ? { documentId: guide.id, kind: 'markdown', label: 'Style guide',
+          name: 'Project Style Guide', showInTaskTool: true,
+          latest: { id: guide.id, version: guide.version, createdAt: guide.createdAt } } : null;
+        if (name === 'project.listProjectDocuments') return document ? [document] : [];
+        requireString(body.documentId, 'documentId');
+        if (!document || body.documentId !== document.documentId) throw new HttpError(404, 'Document not found', 'NOT_FOUND');
+        return { ...document, body: { kind: 'markdown', content: guide.content } };
+      }
       case 'transcriptions.getChunkConsensus': return state.consensus ?? null;
       case 'transcriptions.isDegradedTranscriptionChunk': return state.degraded ?? false;
       case 'transcriptions.getAssessmentInfo': return state.assessment ?? null;

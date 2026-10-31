@@ -22,13 +22,15 @@ export interface ErrorDiffTextWindow {
   machineStart: number; machineEnd: number;
 }
 
-/** Absolute recording timestamps; every endpoint is an actual ASR word boundary. */
+/** Absolute recording timestamps. Segment-only fallback endpoints are capture boundaries, not ASR word boundaries. */
 export interface ErrorDiffAlignment {
   diffStartSeconds: number;
   diffEndSeconds: number;
   contextStartSeconds: number;
   contextEndSeconds: number;
   textWindow: ErrorDiffTextWindow;
+  /** Describes an enclosing fallback rather than a precisely located gap or diff. */
+  boundaryNote?: 'overlapping-asr-words' | 'segment-only';
   asrText: string;
 }
 
@@ -48,7 +50,11 @@ export function cropAlignedErrorDiffContext<T extends ErrorDiffNormalizedFields>
   alignment: ErrorDiffAlignment
 ): Omit<T, keyof ErrorDiffNormalizedFields> & ErrorDiffNormalizedFields;
 
-export class ErrorDiffClipMiss extends Error {
+export class ErrorDiffAlignmentMiss extends Error {
+  constructor(message: string);
+}
+
+export class ErrorDiffClipMiss extends ErrorDiffAlignmentMiss {
   readonly direction: 'before' | 'after';
   readonly anchorStartSeconds: number;
   readonly anchorEndSeconds: number;
@@ -74,6 +80,20 @@ export function estimateErrorDiffClip(
 ): ErrorDiffAudioInterval;
 
 /**
+ * Coarse fallback using a capture of the entire native segment (at most ten
+ * seconds), with valid ASR words from that same capture. The diff interval is
+ * the capture, not a localized word span; text is cropped around the highlight
+ * and is not claimed to align with the ASR. Sample rounding may omit up to one
+ * 8 kHz sample at either edge.
+ */
+export function segmentErrorDiffContext(
+  diff: ErrorDiffNormalizedFields,
+  words: readonly ErrorDiffTimedWord[],
+  clip: ErrorDiffAudioInterval,
+  segment: ErrorDiffAudioInterval
+): ErrorDiffAlignment;
+
+/**
  * DP-align normalized lexical words (case/NFC/ё tolerant) against timestamped
  * ASR. Only locally unambiguous matches shared by maximum alignments are evidence.
  * Find the smallest common container, then pad by up to three lexical ASR words
@@ -81,9 +101,12 @@ export function estimateErrorDiffClip(
  * Punctuation/symbols are boundaries; nonspoken tags and standalone marks do not
  * count as spoken words. Whole provider items retain their real time intervals.
  *
+ * A uniquely matched spoken target can also locate an insertion opposite a gap,
+ * provided the other transcript's matched context does not contradict it.
  * Throws for missing, invalid/out-of-clip, unordered or ambiguous ASR evidence.
  * ErrorDiffClipMiss identifies an evidence-anchored search continuation when the
- * necessary context is outside the sample. Empty gaps need two real boundaries.
+ * necessary context is outside the sample. Empty gaps need two real boundaries;
+ * if their word intervals overlap, the enclosing word intervals are returned.
  * No phonetic/fuzzy matching or final timestamp interpolation is performed.
  */
 export function alignErrorDiffContext(

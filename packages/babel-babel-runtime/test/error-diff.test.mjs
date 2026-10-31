@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cropErrorDiffContext, cropAlignedErrorDiffContext, estimateErrorDiffClip, alignErrorDiffContext, ErrorDiffClipMiss, nextErrorDiffClip } from '../src/error-diff.mjs';
+import { cropErrorDiffContext, cropAlignedErrorDiffContext, estimateErrorDiffClip, alignErrorDiffContext, segmentErrorDiffContext, ErrorDiffAlignmentMiss, ErrorDiffClipMiss, nextErrorDiffClip } from '../src/error-diff.mjs';
+import { validErrorDiffAlignment } from '../src/error-task-state.mjs';
 
 function makeDiff(human, humanSpan, machine = human, machineSpan = humanSpan) {
   const span = (text, value) => Array.isArray(value) ? value : [text.indexOf(value), text.indexOf(value) + value.length];
@@ -285,6 +286,21 @@ test('punctuation-only changes use genuine two-sided boundaries', () => {
   });
 });
 
+test('a uniquely recognized insertion can be bounded without a second flank', () => {
+  const insertion = makeDiff('red car', 'red', 'car', [0, 0]);
+  const result = alignErrorDiffContext(insertion, words('red'), clip);
+  assert.deepEqual(timing(result), {
+    diffStartSeconds: 100, diffEndSeconds: 100.5, contextStartSeconds: 100, contextEndSeconds: 100.5
+  });
+  assert.equal(selected(cropAlignedErrorDiffContext(insertion, result)), 'red');
+  const reversed = makeDiff('car', [0, 0], 'red car', 'red');
+  assert.deepEqual(timing(alignErrorDiffContext(reversed, words('red'), clip)), timing(result));
+  assert.deepEqual(timing(alignErrorDiffContext(makeDiff('red', 'red', '', [0, 0]), words('red'), clip)), timing(result));
+  assert.throws(() => alignErrorDiffContext(insertion, words('red red'), clip), /Ambiguous/);
+  assert.throws(() => alignErrorDiffContext(makeDiff('red car', 'red', 'car', [3, 3]),
+    words('red car'), clip), /Ambiguous/);
+});
+
 test('an interior zero-width edit retains its word but source-edge gaps fail closed', () => {
   const interior = alignErrorDiffContext(makeDiff('hello world', [2, 2]), words('hello world'), clip);
   assert.equal(interior.diffStartSeconds, 100);
@@ -296,6 +312,23 @@ test('ambiguous or unsupported evidence cannot produce a guessed alignment', () 
   const diff = makeDiff('we saw red cars go home', 'red cars');
   assert.throws(() => alignErrorDiffContext(diff, words('we saw green go home we saw green go home'), clip), /Ambiguous/);
   assert.throws(() => alignErrorDiffContext(diff, words('unrelated text'), clip), /Unable to align/);
+});
+
+test('segment fallback discloses coarse audio and uses only actual full-capture ASR', () => {
+  const diff = makeDiff('we saw red cars go home', 'red cars');
+  const result = segmentErrorDiffContext(diff, words('unrelated text'), clip, clip);
+  assert.deepEqual(timing(result), {
+    diffStartSeconds: 100, diffEndSeconds: 110, contextStartSeconds: 100, contextEndSeconds: 110
+  });
+  assert.equal(result.boundaryNote, 'segment-only');
+  assert.equal(result.asrText, 'unrelated text');
+  assert.equal(selected(cropAlignedErrorDiffContext(diff, result)), 'red cars');
+  assert.equal(validErrorDiffAlignment(result), true);
+  assert.throws(() => segmentErrorDiffContext(diff, words('unrelated'), { startSeconds: 101, endSeconds: 110 }, clip), /full bounded/);
+  assert.throws(() => segmentErrorDiffContext(diff, words('unrelated'), clip, { startSeconds: 100, endSeconds: 111 }), /full bounded/);
+  assert.throws(() => segmentErrorDiffContext(diff, [], clip, clip), /actual ASR words/);
+  assert.throws(() => segmentErrorDiffContext(diff, [{ text: 'x', startSeconds: 1, endSeconds: 0 }], clip, clip), /timestamps/);
+  assert.throws(() => alignErrorDiffContext(diff, words('unrelated text'), clip), ErrorDiffAlignmentMiss);
 });
 
 test('a proven clip miss continues from observed anchors rather than replaying the same crop', () => {
@@ -362,7 +395,17 @@ test('missing, synthetic, out-of-range, reversed and unordered timestamps are re
   assert.throws(() => alignErrorDiffContext(diff, words('...'), clip), /lexical ASR words/);
 });
 
-test('an empty diff cannot assign a negative gap between overlapping ASR words', () => {
+test('an overlapping gap is conservatively enclosed by its real neighboring word intervals', () => {
   const timed = [{ text: 'hello', startSeconds: 0, endSeconds: 2 }, { text: 'world', startSeconds: 1, endSeconds: 3 }];
-  assert.throws(() => alignErrorDiffContext(makeDiff('hello world', [5, 5]), timed, clip), /overlapping ASR words/);
+  const diff = makeDiff('hello world', [5, 5]);
+  const result = alignErrorDiffContext(diff, timed, clip);
+  assert.deepEqual(timing(result), {
+    diffStartSeconds: 100, diffEndSeconds: 103, contextStartSeconds: 100, contextEndSeconds: 103
+  });
+  assert.equal(selected(cropAlignedErrorDiffContext(diff, result)), '');
+  assert.equal(result.boundaryNote, 'overlapping-asr-words');
+  assert.equal(validErrorDiffAlignment(result), true);
+  assert.equal(validErrorDiffAlignment({ ...result, boundaryNote: 'unknown' }), false);
+  const contained = [{ text: 'hello', startSeconds: 0, endSeconds: 4 }, { text: 'world', startSeconds: 1, endSeconds: 2 }];
+  assert.equal(alignErrorDiffContext(diff, contained, clip).diffEndSeconds, 104);
 });

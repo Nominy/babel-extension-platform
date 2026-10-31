@@ -16,6 +16,7 @@ export function validErrorDiffAlignment(value) {
   return !!value && !!window && ['humanStart', 'humanEnd', 'machineStart', 'machineEnd'].every(key =>
     Number.isSafeInteger(window[key]) && window[key] >= 0) &&
     window.humanStart <= window.humanEnd && window.machineStart <= window.machineEnd &&
+    (value.boundaryNote === undefined || value.boundaryNote === 'overlapping-asr-words' || value.boundaryNote === 'segment-only') &&
     typeof value.asrText === 'string' && value.asrText.trim().length > 0 && value.asrText.length <= 16_000 &&
     ['diffStartSeconds', 'diffEndSeconds', 'contextStartSeconds', 'contextEndSeconds'].every(key =>
       Number.isFinite(value[key])) && value.contextStartSeconds >= 0 &&
