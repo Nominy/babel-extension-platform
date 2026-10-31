@@ -20,30 +20,43 @@ function queryMatches(key, procedure, stepId) {
     && (!stepId || text.includes(JSON.stringify(stepId)));
 }
 
+/**
+ * The editor's feedback-draft hooks, located exactly as the gate locates them:
+ * the draft mutation, the form-definitions query and its committed labels ref.
+ * MAIN only; null without a committed editor.
+ */
+export function readFeedbackDraftHooks(stepId = '', documentRef = document) {
+  const fiber = findBabelEditorFiber(documentRef);
+  if (!fiber) return null;
+  const seen = new Set();
+  let draftMutation = false, definitionsQuery = false, definitions = null, labels = null;
+  for (let hook = fiber.memoizedState; hook && !seen.has(hook); hook = hook.next) {
+    seen.add(hook);
+    const state = hook.memoizedState;
+    if (!state || typeof state !== 'object') continue;
+    const options = state.options;
+    if (options && typeof options === 'object') {
+      if (!draftMutation && queryMatches(options.mutationKey, DRAFT, null)) draftMutation = true;
+      else if (!definitions && typeof state.getCurrentResult === 'function' && queryMatches(options.queryKey, DEFINITIONS, stepId)) {
+        definitionsQuery = true;
+        const result = state.getCurrentResult();
+        if (Array.isArray(result?.data)) definitions = result.data;
+      }
+    } else if (!labels && Array.isArray(state.current) && state.current.length
+      && state.current.every(entry => entry && typeof entry.id === 'string' && typeof entry.label === 'string' && Object.keys(entry).length === 2)) {
+      labels = state.current;
+    }
+  }
+  return { draftMutation, definitionsQuery, definitions, labels };
+}
+
 // The recovered native mutation maps draft values once, through its labels ref.
 // Query delivery alone is insufficient: wait for the matching labels to commit.
-function inspectCommit(stepId) {
+export function inspectFeedbackDraftCommit(stepId = '', documentRef = document) {
   try {
-    const fiber = findBabelEditorFiber(document);
-    if (!fiber) return { status: 'no-fiber' };
-    const seen = new Set();
-    let draftMutation = false, definitions = null, labels = null;
-    for (let hook = fiber.memoizedState; hook && !seen.has(hook); hook = hook.next) {
-      seen.add(hook);
-      const state = hook.memoizedState;
-      if (!state || typeof state !== 'object') continue;
-      const options = state.options;
-      if (options && typeof options === 'object') {
-        if (!draftMutation && queryMatches(options.mutationKey, DRAFT, null)) draftMutation = true;
-        else if (!definitions && typeof state.getCurrentResult === 'function' && queryMatches(options.queryKey, DEFINITIONS, stepId)) {
-          const result = state.getCurrentResult();
-          if (Array.isArray(result?.data)) definitions = result.data;
-        }
-      } else if (!labels && Array.isArray(state.current) && state.current.length
-        && state.current.every(entry => entry && typeof entry.id === 'string' && typeof entry.label === 'string' && Object.keys(entry).length === 2)) {
-        labels = state.current;
-      }
-    }
+    const hooks = readFeedbackDraftHooks(stepId, documentRef);
+    if (!hooks) return { status: 'no-fiber' };
+    const { draftMutation, definitions, labels } = hooks;
     if (!draftMutation) return { status: 'no-draft-hook' };
     if (!definitions) return { status: 'pending', detail: 'definitions-query-empty' };
     if (!definitions.length) return { status: 'committed' };
@@ -92,7 +105,7 @@ function createGate() {
   function evaluate(hold) {
     if (!enabled) return 'disabled';
     if (hold.routeKey !== route()) return 'stale-task';
-    hold.commit = inspectCommit(hold.stepId);
+    hold.commit = inspectFeedbackDraftCommit(hold.stepId);
     if (hold.commit.status === 'committed') return 'committed';
     let latest = null;
     for (const entry of definitions.values()) {
