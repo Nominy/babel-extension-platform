@@ -1,6 +1,6 @@
 export * from './components.mjs';
 
-export class HttpStatusError extends Error {
+class HttpStatusError extends Error {
   constructor(message) {
     super(message);
     this.name = 'HttpStatusError';
@@ -71,16 +71,15 @@ export function createSettingsStore(config) {
 }
 
 async function requestWithFallback(path, init, baseCandidates) {
-  if (!baseCandidates.length) {
+  const bases = [...new Set(baseCandidates.map(normalizeBaseUrl).filter(Boolean))];
+  if (!bases.length) {
     throw new Error('Backend URL is required.');
   }
 
   const errors = [];
-  for (const base of uniq(baseCandidates.map(normalizeBaseUrl).filter(Boolean))) {
+  for (const base of bases) {
     try {
-      const response = await fetch(`${base}${path}`, init);
-      const data = await parseResponse(response);
-      return data;
+      return await parseResponse(await fetch(`${base}${path}`, init));
     } catch (error) {
       errors.push(`${base}: ${error instanceof Error ? error.message : String(error)}`);
       if (error instanceof HttpStatusError) {
@@ -114,16 +113,6 @@ async function parseResponse(response) {
   }
 
   return data;
-}
-
-function uniq(values) {
-  const out = [];
-  for (const value of values) {
-    if (!out.includes(value)) {
-      out.push(value);
-    }
-  }
-  return out;
 }
 
 function defaultGetStorageArea() {

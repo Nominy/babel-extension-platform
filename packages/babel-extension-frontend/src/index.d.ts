@@ -1,7 +1,5 @@
 export * from './components';
 
-export declare class HttpStatusError extends Error {}
-
 export interface SettingsStore<T> {
   loadSettings(): Promise<T>;
   saveSettings(value: T): Promise<T>;

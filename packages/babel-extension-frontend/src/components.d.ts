@@ -3,9 +3,7 @@ export type UiVariant = 'primary' | 'soft' | 'tinted' | 'secondary' | 'ghost' | 
 export type UiTone = 'danger' | 'success' | 'warning';
 export interface ComponentStyleProps { accent?: UiAccent; variant?: UiVariant; size?: 'sm'; tone?: UiTone }
 export declare const UI_STYLES: string;
-export declare function componentClass(component: string, className?: string): string;
 export declare function ensureUiStyles(root?: Document | ShadowRoot): void;
-export declare function themeProps(accent?: UiAccent): { className: string; 'data-bui-accent': string; style?: Record<string, string> };
 export declare function themeRoot<T extends HTMLElement>(element: T, accent?: UiAccent): T;
 export declare function applyComponent<T extends HTMLElement>(element: T, component: string, props?: ComponentStyleProps): T;
 export interface ComponentProps extends ComponentStyleProps {

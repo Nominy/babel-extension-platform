@@ -9,7 +9,7 @@ const tags = {
   list: 'ul', divider: 'hr', details: 'details', summary: 'summary', table: 'table', 'menu-item': 'button',
 };
 
-export function componentClass(component, className = '') {
+function componentClass(component, className = '') {
   return `bui-${component}${className ? ` ${className}` : ''}`;
 }
 
@@ -22,7 +22,7 @@ export function ensureUiStyles(root = document) {
   (root.head || root.documentElement || root).appendChild(style);
 }
 
-export function themeProps(accent = 'white') {
+function themeProps(accent = 'white') {
   if (['white', 'purple', 'orange'].includes(accent)) return { className: 'bui-root', 'data-bui-accent': accent };
   if (!/^#[0-9a-f]{6}$/i.test(accent)) throw new TypeError('Accent must be white, purple, orange, or a six-digit hex color.');
   const rgb = [1, 3, 5].map(i => parseInt(accent.slice(i, i + 2), 16) / 255);
