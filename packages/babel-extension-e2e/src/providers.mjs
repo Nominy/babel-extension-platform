@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { feedbackCategories } from './scenarios.mjs';
 
 export const PLACEHOLDER_MODEL = 'e2e-placeholder-v1';
 const OPENROUTER = 'https://openrouter.ai/api/v1';
@@ -46,7 +47,7 @@ function placeholder(kind, body) {
     return { model: PLACEHOLDER_MODEL, results: body.groups.map(group => ({ groupId: group.groupId, ok: true, review: { acceptDraft: true, moves: [], notes: `${marker} Исходные слова сохранены.` }, model: PLACEHOLDER_MODEL })) };
   }
   if (kind === 'review') {
-    const categories = ['Word Accuracy', 'Timestamp Accuracy', 'Punctuation & Formatting', 'Tags & Emphasis', 'Segmentation'];
+    const categories = feedbackCategories.map(([, label]) => label);
     const comments = body.session?.comments;
     const feedback = categories.map(category => {
       const cardNotes = (body.session?.cards ?? []).filter(card => card.categories?.includes(category)).map(card => comments?.cardComments?.[card.id ?? String(card.changeIndex)]).filter(Boolean);

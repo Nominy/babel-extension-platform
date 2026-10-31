@@ -6,7 +6,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createProviderGateway } from './providers.mjs';
-import { createScenario, mergeScenario, makeWav, transcriptionDiff, browserModelFixture, BROWSER_MODEL_BASE_PATH, feedbackCategories, FIXED_TIME, IDS } from './scenarios.mjs';
+import { createScenario, makeWav, transcriptionDiff, browserModelFixture, BROWSER_MODEL_BASE_PATH, feedbackCategories, FIXED_TIME } from './scenarios.mjs';
 import { loadSpeechFixtures } from '../fixture-data/speech-fixtures.mjs';
 import { enhancementFixtureResponse } from './enhancement-fixture.mjs';
 
@@ -478,15 +478,17 @@ export async function startScenarioServer(options = {}) {
       }
       const requestId = req.headers['x-babel-request-id'] ?? `e2e-l0-${++sequence}`;
       const expectedGeneration = generation;
-      state.queue[requestId] = { requestId, status: 'queued', position: 1, queuedCount: 1, taskId: body.taskId };
       const token = req.headers.authorization?.replace(/^Bearer /, '');
       if (!token || token.length < 32) throw new HttpError(403, 'Timing access token is required');
       const existing = timingCache.get(body.taskId);
       if (existing) {
         if (existing.token !== token) throw new HttpError(403, 'Invalid timing access token');
+        // A cache hit shares the owning request's live queue record; it never regresses it to queued.
+        state.queue[requestId] = state.queue[existing.requestId];
         return existing.result ?? await existing.promise;
       }
-      const entry = { token, promise: null, result: null };
+      state.queue[requestId] = { requestId, status: 'queued', position: 1, queuedCount: 1, taskId: body.taskId };
+      const entry = { token, requestId, promise: null, result: null };
       const compute = async () => {
         try {
           if (ai === 'placeholder') {
@@ -660,7 +662,6 @@ export async function startScenarioServer(options = {}) {
         }
         json(res, 200, sanitize(state)); return;
       }
-      if (url.pathname === '/__e2e__/events' && req.method === 'POST') { requireObject(parsed.body); event(requireString(parsed.body.type, 'event.type'), parsed.body); json(res, 200, { success: true }); return; }
       if (url.pathname.startsWith('/api/trpc/')) { await trpc(req, res, url, parsed); return; }
       call = record(req, url.pathname, parsed.body, parsed.files);
       const control = takeControl('routes', url.pathname); await applyControl(control, generation);
@@ -700,6 +701,5 @@ export async function startScenarioServer(options = {}) {
     heldRequests.clear();
     for (const controller of inFlight) controller.abort();
     await new Promise((resolve, reject) => { server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); });
-    await gateway.close?.();
   } };
 }

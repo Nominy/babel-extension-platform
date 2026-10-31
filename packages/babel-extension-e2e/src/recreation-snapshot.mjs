@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 
 const packageDir = fileURLToPath(new URL('../', import.meta.url));
-export const defaultSnapshotDir = resolve(packageDir, 'fixtures/recreation');
+const defaultSnapshotDir = resolve(packageDir, 'fixtures/recreation');
 const defaultSourceDir = resolve(packageDir, '../../../../tools/babel-editor-rebuild/app');
 const schemaVersion = 1;
 const roots = ['package.json', 'package-lock.json', 'index.html', 'vite.config.ts', 'tsconfig.json', 'tailwind.config.js', 'postcss.config.js', 'src/main.tsx', 'src/recovered/generated/adapterMapping.json'];
@@ -131,7 +131,7 @@ function assetReferences(path, text, postcss, valueParser) {
 }
 
 /** Generate only after the recreation mutation barrier. Never reads browser state or task/audio fixtures. */
-export async function refreshRecreationSnapshot({ sourceDir = defaultSourceDir, snapshotDir = defaultSnapshotDir, provenancePath = 'src/recovered/generated/moduleManifest.json' } = {}) {
+async function refreshRecreationSnapshot({ sourceDir = defaultSourceDir, snapshotDir = defaultSnapshotDir, provenancePath = 'src/recovered/generated/moduleManifest.json' } = {}) {
   const source = resolve(sourceDir);
   const target = resolve(snapshotDir);
   if (target === source || target.startsWith(`${source}${sep}`) || source.startsWith(`${target}${sep}`)) throw new Error('Snapshot and source directories must not overlap.');

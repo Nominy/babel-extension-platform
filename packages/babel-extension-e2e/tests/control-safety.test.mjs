@@ -201,3 +201,32 @@ test('enhancement fixture verifies Original bytes, returns same-clock PCM and pr
   const state = await (await fetch(`${server.url}/__e2e__/state`)).text();
   assert.equal(state.includes(owner), false);
 });
+
+test('cached L0 transcriptions never regress or forge queue state', async (t) => {
+  const server = await startScenarioServer();
+  t.after(() => server.close());
+  await rawRequest(server.url, '/__e2e__/control', { queue: { queuedMs: 1, runningMs: 1 } });
+  const audio = { duration: 1, sampleRate: 16000, voicedWindows: { 'speaker-1': [[0, 1]], 'speaker-2': [[0, 1]] } };
+  const owner = `Bearer ${'t'.repeat(32)}`;
+  const transcribe = (requestId, authorization = owner) => {
+    const form = new FormData();
+    form.append('payload', JSON.stringify({ taskId: 'cached-task', tracks: [1, 2].map(speaker => ({ lane: `speaker-${speaker}`, fieldName: `audio:${speaker}` })) }));
+    for (const speaker of [1, 2]) form.append(`audio:${speaker}`, new Blob([makeWav(speaker, audio)], { type: 'audio/wav' }), `${speaker}.wav`);
+    return fetch(`${server.url}/v1/transcribe`, { method: 'POST', body: form,
+      headers: { Authorization: authorization, 'X-Babel-Local-Engine': '1', 'X-Babel-Request-Id': requestId } });
+  };
+  const queue = async requestId => {
+    const response = await fetch(`${server.url}/v1/queue/${requestId}`);
+    return response.ok ? (await response.json()).status : response.status;
+  };
+  assert.equal((await transcribe('first')).status, 200);
+  assert.equal(await queue('first'), 'completed');
+  assert.equal((await transcribe('first')).status, 200);
+  assert.equal(await queue('first'), 'completed');
+  assert.equal((await transcribe('second')).status, 200);
+  assert.equal(await queue('second'), 'completed');
+  assert.equal((await transcribe('first', `Bearer ${'x'.repeat(32)}`)).status, 403);
+  assert.equal((await transcribe('forged', `Bearer ${'x'.repeat(32)}`)).status, 403);
+  assert.equal(await queue('first'), 'completed');
+  assert.equal(await queue('forged'), 404);
+});

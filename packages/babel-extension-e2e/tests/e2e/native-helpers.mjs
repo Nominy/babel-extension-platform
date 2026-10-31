@@ -103,7 +103,6 @@ export async function readRawTexts(page) {
 
 export const speaker = (page, index) => row(page, index).getByLabel('Speaker', { exact: true });
 export const startTime = (page, index) => row(page, index).getByRole('button', { name: /^\d+:\d{2}\.\d{2}$/ }).nth(0);
-export const endTime = (page, index) => row(page, index).getByRole('button', { name: /^\d+:\d{2}\.\d{2}$/ }).nth(1);
 export const transcriptScroll = page => page.locator('[data-transcript-scroll]');
 
 export async function focusTranscript(page) {
@@ -135,8 +134,8 @@ export async function textSelection(editor) {
   return editor.evaluate(inspectTurnText, { operation: 'selection' });
 }
 export const waveformRegion = (page, id) => page.locator(`[part~="region"][part~="${id}"]`);
-export const FEEDBACK_INPUTS = 'forms.getFormInputsByStepId';
-export const FEEDBACK_DRAFT = 'transcriptionFeedbackForm.getOrCreateDraft';
+const FEEDBACK_INPUTS = 'forms.getFormInputsByStepId';
+const FEEDBACK_DRAFT = 'transcriptionFeedbackForm.getOrCreateDraft';
 export const feedbackCategoryKeys = feedbackCategories.map(([key]) => key);
 export const feedbackComment = index => `Проверена категория ${index + 1}.`;
 export const OTHER_FEEDBACK = 'Все изменения проверены вручную.';
@@ -246,10 +245,6 @@ export async function listenThrough(page) {
   await expect.poll(async () => (await audio(page)).every(track => !track.playing)).toBe(true);
 }
 
-export async function persistedAnnotations(babel) {
-  return (await babel.state()).action.annotations;
-}
-
 export async function regionTimes(page, id) {
   const tracks = await audio(page);
   return tracks.flatMap(track => track.regions.map(region => ({ ...region, trackId: track.id }))).find(region => region.id === id);
@@ -265,7 +260,7 @@ export async function dragAcross(page, locator, start, end) {
   await page.mouse.up();
 }
 
-export async function holdProcedureResponse(page, babel, procedure) {
+async function holdProcedureResponse(page, babel, procedure) {
   let releaseResponse;
   let responseReceived;
   let responseFailed;
@@ -301,7 +296,6 @@ export async function holdProcedureResponse(page, babel, procedure) {
   await page.route(match, handler);
   return {
     received,
-    release: releaseResponse,
     // Releases the held response and returns once the browser has actually received it.
     async deliver() {
       const delivered = page.waitForResponse(response => match(new URL(response.url())));

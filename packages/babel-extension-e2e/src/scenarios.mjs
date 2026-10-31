@@ -3,25 +3,25 @@ import modelRelease from '../../../../../drafting/gold-drafting-extension/model-
 
 export const BROWSER_MODEL_BASE_PATH = new URL(modelRelease.modelBaseUrl).pathname;
 
-export const IDS = Object.freeze({
+const IDS = Object.freeze({
   project: '0bf29f0c-371a-506a-8b77-5fffd14e5762', queue: 'f95babcc-8681-521c-a39f-66454a16347f',
   action: '22222222-2222-4222-8222-222222222222', reference: '11111111-1111-4111-8111-111111111111',
   worker: '33333333-3333-4333-8333-333333333333', chunk: '44444444-4444-4444-8444-444444444444',
 });
 export const FIXED_TIME = '2026-09-05T00:00:00.000Z';
-export const EDITOR_PATH = '/transcription/RU-tx-gold-non-bg';
-export const SCENARIO_NAMES = Object.freeze(['baseline', 'readonly', 'diff', 'errors', 'empty', 'long', 'review']);
+const EDITOR_PATH = '/transcription/RU-tx-gold-non-bg';
+const SCENARIO_NAMES = Object.freeze(['baseline', 'readonly', 'diff', 'empty', 'long', 'review']);
 export const feedbackCategories = Object.freeze([
   ['wordAccuracy', 'Word Accuracy', 'tx-word-accuracy'], ['timestampAccuracy', 'Timestamp Accuracy', 'tx-timestamp-accuracy'],
   ['punctuationFormatting', 'Punctuation & Formatting', 'tx-punctuation-formatting'], ['tagsEmphasis', 'Tags & Emphasis', 'tx-tags-emphasis'],
   ['segmentation', 'Segmentation', 'tx-segmentation'],
 ]);
-export const formInputs = feedbackCategories.flatMap(([key, label]) => [
+const formInputs = feedbackCategories.flatMap(([key, label]) => [
   { id: `input-${key}`, label, type: 'rating', required: true },
   { id: `input-${key}-comment`, label: `${label} Comment`, type: 'textarea', required: true },
 ]).concat({ id: 'input-other', label: 'Other Feedback', type: 'textarea', required: false });
 
-export function mergeScenario(target, patch) {
+function mergeScenario(target, patch) {
   for (const [key, value] of Object.entries(patch ?? {})) {
     if (['__proto__', 'constructor', 'prototype'].includes(key)) throw new Error(`Unsafe scenario key: ${key}`);
     if (value && typeof value === 'object' && !Array.isArray(value) && target[key] && typeof target[key] === 'object' && !Array.isArray(target[key])) mergeScenario(target[key], value);
@@ -118,7 +118,6 @@ export function createScenario(name = 'baseline', overrides = {}, baseURL = '') 
     calls: [], events: [], submitted: false, submissions: [], claimed: false, skipped: false, dropped: false, revision: 0,
     sessions: {}, draftSessions: {}, queue: {}, analytics: [],
   };
-  if (name === 'errors') state.controls.procedures['transcriptions.saveAnnotationsByReviewActionId'] = { error: { status: 503, message: 'Injected E2E save failure' }, times: 1 };
   mergeScenario(state, overrides);
   if (state.readOnly) state.action.actionDecision = 'pass';
   state.page.showTaskLookupModal = state.showTaskLookupModal || state.page.showTaskLookupModal;

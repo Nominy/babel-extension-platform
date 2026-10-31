@@ -44,7 +44,7 @@ Real provider HTTP dispatch happens only in the scenario gateway under explicit 
 Failure screenshots/diagnostics are retained under the package node_modules cache; traces require opt-in.
 `;
 
-export function parseOptions(args) {
+function parseOptions(args) {
   const options = { ai: 'placeholder', browserModels: 'placeholder', nano: 'placeholder', headed: false };
   const playwrightArgs = [];
   const values = new Map([
@@ -83,7 +83,7 @@ export function getCapabilityTags(options) {
   return ['@local-engine', ...(options.browserModels === 'real' ? ['@browser-models'] : []), ...(options.nano === 'real' ? ['@nano'] : [])];
 }
 
-export async function preflight(options) {
+async function preflight(options) {
   const [major, minor] = process.versions.node.split('.').map(Number);
   if (major < 22 || (major === 22 && minor < 14)) throw new Error('Babel E2E requires Node 22.14 or newer.');
   if (options.ai === 'openrouter' && (!options.openrouterModel || !process.env.OPENROUTER_API_KEY?.trim())) {
@@ -127,7 +127,7 @@ export async function preflight(options) {
   return options;
 }
 
-export async function validateBrowserModelDirectory(directory) {
+async function validateBrowserModelDirectory(directory) {
   const source = path.join(repositoryDir, 'drafting/gold-drafting-extension/src/core/local-model-bundle.ts');
   const requireGold = createRequire(path.join(repositoryDir, 'drafting/gold-drafting-extension/package.json'));
   const { build } = await import(pathToFileURL(requireGold.resolve('esbuild')).href);
@@ -478,7 +478,7 @@ async function playwright(args, environment = {}) {
   });
 }
 
-export async function run(args = process.argv.slice(2)) {
+async function run(args = process.argv.slice(2)) {
   const { options, playwrightArgs } = parseOptions(args);
   if (options.help) { console.log(help); return 0; }
   const capabilityTags = getCapabilityTags(options);
