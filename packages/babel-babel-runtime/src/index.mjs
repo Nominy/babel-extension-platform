@@ -155,6 +155,11 @@ function isSpeedSelectProps(props) {
     typeof props.onValueChange === 'function';
 }
 
+/** The workbench, transcript panel and transcript each own a readonly flag. */
+function nativeReadOnly(editorProps, panel, transcript) {
+  return Boolean(editorProps.readOnly || panel.readOnly || transcript.readOnly);
+}
+
 const nativeRootSeeds = new WeakMap();
 
 function readSeedRoot(seed, key) {
@@ -431,8 +436,8 @@ export function readBabelClassicInput(annotationId, documentRef = document) {
     const annotation = panel && findCurrentAnnotation(panel.annotations, annotationId);
     if (!annotation || !transcript || input.handlers !== transcript.handlers ||
         !ownsClassicInput(row, input, root, annotation, owner)) continue;
-    return { row, input, annotation, readOnly: Boolean(root.memoizedProps.readOnly || panel.readOnly ||
-      transcript.readOnly || input.readOnly) };
+    return { row, input, annotation,
+      readOnly: nativeReadOnly(root.memoizedProps, panel, transcript) || Boolean(input.readOnly) };
   }
   return null;
 }
@@ -445,7 +450,7 @@ export function flushBabelClassicInputs(documentRef = document) {
   const { panel, transcript, owners } = indexClassicLocations(root, inputs, classicInputIndex(inputs));
   if (!panel || !transcript) return false;
   const annotations = new Map(panel.annotations.map(annotation => [annotation.id, annotation]));
-  const readOnly = Boolean(root.memoizedProps.readOnly || panel.readOnly || transcript.readOnly);
+  const readOnly = nativeReadOnly(root.memoizedProps, panel, transcript);
   const pending = [];
   // Every source and permission is checked before any row's native writer runs.
   // The path index also lets each writer cheaply recheck the current commit.
@@ -519,7 +524,7 @@ export function readBabelSessionState(documentRef = document) {
   if (!editor || !panel || !transcript) return null;
   return {
     reviewActionId: editor.memoizedProps.reviewActionId,
-    readOnly: Boolean(editor.memoizedProps.readOnly || panel.readOnly || transcript.readOnly)
+    readOnly: nativeReadOnly(editor.memoizedProps, panel, transcript)
   };
 }
 
@@ -574,7 +579,7 @@ export function readBabelTurnIdentity(annotationId, documentRef = document) {
     endSeconds: annotation.endTimeInSeconds ?? null,
     isActive: transcript.activeIds?.has(annotationId) === true,
     isEditing: transcript.editingId === annotationId,
-    readOnly: Boolean(editor.memoizedProps.readOnly || panel.readOnly || transcript.readOnly)
+    readOnly: nativeReadOnly(editor.memoizedProps, panel, transcript)
   };
 }
 
@@ -602,7 +607,7 @@ export function createBabelRowIdentityIndex(documentRef = document) {
         return null;
       }
       const reviewActionId = editor.memoizedProps.reviewActionId;
-      const readOnly = Boolean(editor.memoizedProps.readOnly || panel.readOnly || transcript.readOnly);
+      const readOnly = nativeReadOnly(editor.memoizedProps, panel, transcript);
       const samePointerCommit = committed && previousRoot === root;
       let labelsChanged = false;
       if (!snapshot || previousTracks !== panel.tracks || samePointerCommit) {
@@ -701,7 +706,7 @@ export function readBabelTranscriptBindings(documentRef = document) {
   }
   return {
     reviewActionId: editor.memoizedProps.reviewActionId,
-    readOnly: Boolean(editor.memoizedProps.readOnly || panel.readOnly || transcript.readOnly),
+    readOnly: nativeReadOnly(editor.memoizedProps, panel, transcript),
     annotations: panel.annotations,
     pendingTextById: pendingNativeText(editor, panel.annotations, documentRef),
     tracks: panel.tracks,

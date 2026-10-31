@@ -46,18 +46,21 @@ function contextWindow({ text, start, end }, wordCount) {
   };
 }
 
+function cropSide(result, { side, text, start, end }, left, right) {
+  const prefix = left > 0 ? '… ' : '', suffix = right < text.length ? ' …' : '';
+  result[`${side}NormalizedText`] = prefix + text.slice(left, right) + suffix;
+  result[`${side}NormalizedSpanStart`] = prefix.length + start - left;
+  result[`${side}NormalizedSpanEnd`] = prefix.length + end - left;
+}
+
 /** Crop only normalized presentation fields; native raw fields and metadata stay untouched. */
 export function cropErrorDiffContext(diff, wordCount = 10) {
   validateWordCount(wordCount);
   const result = { ...diff };
-  for (const side of SIDES) {
-    const { text, start, end } = readSide(diff, side);
-    const { left, right } = contextWindow({ text, start, end }, wordCount);
-    const prefix = left > 0 ? '… ' : '';
-    const suffix = right < text.length ? ' …' : '';
-    result[`${side}NormalizedText`] = prefix + text.slice(left, right) + suffix;
-    result[`${side}NormalizedSpanStart`] = prefix.length + start - left;
-    result[`${side}NormalizedSpanEnd`] = prefix.length + end - left;
+  for (const name of SIDES) {
+    const side = readSide(diff, name);
+    const { left, right } = contextWindow(side, wordCount);
+    cropSide(result, side, left, right);
   }
   return result;
 }
@@ -65,17 +68,14 @@ export function cropErrorDiffContext(diff, wordCount = 10) {
 /** Apply the jointly aligned text window without changing the native highlight. */
 export function cropAlignedErrorDiffContext(diff, alignment) {
   const result = { ...diff }, window = alignment?.textWindow;
-  for (const side of SIDES) {
-    const { text, start, end } = readSide(diff, side);
-    const left = window?.[`${side}Start`], right = window?.[`${side}End`];
+  for (const name of SIDES) {
+    const side = readSide(diff, name);
+    const left = window?.[`${name}Start`], right = window?.[`${name}End`];
     if (!Number.isInteger(left) || !Number.isInteger(right) || left < 0 ||
-        left > start || right < end || right > text.length) {
+        left > side.start || right < side.end || right > side.text.length) {
       throw new Error('Invalid aligned text window: it must contain the original highlight');
     }
-    const prefix = left > 0 ? '… ' : '', suffix = right < text.length ? ' …' : '';
-    result[`${side}NormalizedText`] = prefix + text.slice(left, right) + suffix;
-    result[`${side}NormalizedSpanStart`] = prefix.length + start - left;
-    result[`${side}NormalizedSpanEnd`] = prefix.length + end - left;
+    cropSide(result, side, left, right);
   }
   return result;
 }
