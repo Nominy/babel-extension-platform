@@ -66,7 +66,7 @@ Current native `controller.split(id, seconds, texts, sourceText)` returns the tw
 created IDs or `null`; the transcript handler's Boolean result is a different
 contract. Plain text updates preserve confidence metadata. Word acknowledgement,
 warning assertions and occurrence-specific signal answers remain distinct native
-operations. The pinned recreation uses the 2026-10-23 editor (`20584`) and explicit
+operations. The pinned recreation uses the 2026-10-24 editor (`72857`) and explicit
 current API descriptors; unsupported external requests still fail rather than
 simulating successful native mutations.
 
@@ -131,7 +131,7 @@ Babel tab as the active native target. No third-party replacement package is use
 
 Normal runs use pinned recreation data, not a local capture checkout. After intentionally updating the recovered source, run `npm run snapshot:refresh --workspace @nominy/babel-extension-e2e`, then `npm run e2e:install:recreation`.
 
-The active fixture is the 2026-10-15 captured editor, module `59327`, with
+The active fixture is the 2026-10-24 captured editor, module `72857`, with
 annotation sections and Slate text editing. All four browser projects use it;
 `--grader` adds the Review Grader cases. Submission checks use genuine local
 audio playback to satisfy the new listening gate. No old-editor fallback exists.
@@ -139,8 +139,8 @@ The recreation registers unchanged factories through the native webpack chunk
 boundary, so Helper's exact-version rendering integration is exercised rather
 than bypassed. Its tRPC facade uses captured native query/mutation key shapes,
 including pending-query identification and prefix-based cache invalidation.
-The current graph contains 771 modules, including captured lazy chunks `3329`
-and `4106`. Only verified complete lazy registrations can resolve; unknown chunks
+The current graph contains 782 modules, including captured lazy chunks `3329`,
+`4106` and `7139`. Only verified complete lazy registrations can resolve; unknown chunks
 still fail explicitly. The project style guide uses native Markdown/media rendering
 and captured SuperJSON decoding for its typed update date.
 The previous rebuild and pre-migration tests are privately archived at
@@ -168,7 +168,7 @@ npm run e2e -- --browser-models=real --speech-fixtures=/path/to/speech
 npm run e2e -- --nano=real --browser-executable=/path/to/chromium --speech-fixtures=/path/to/speech
 ```
 
-The browser model directory needs the current released `babel-browser-model-bundle-v3` `manifest.json`, matching graph hashes/provenance/numeric validation, all eleven declared files, and `sample-russian-15s.wav` (mono PCM16, at most 15 seconds). Requests use the versioned model path from Gold's `model-release.json`. Nano requires explicitly supplied speech and an already available audio/text model; it does not download a model or reuse a user profile.
+The browser model directory needs a `manifest.json` for the bundle schema released in Gold's `model-release.json` (currently `babel-browser-model-bundle-v4`), matching graph hashes/provenance/numeric validation, every graph and resource that release pins, and `sample-russian-15s.wav` (mono PCM16, at most 15 seconds). Requests use the versioned model path from Gold's `model-release.json`. Nano requires explicitly supplied speech and an already available audio/text model; it does not download a model or reuse a user profile.
 
 For speech-dependent checks, `--speech-fixtures` points to a directory with two authorized mono PCM16 WAVs of matching rate/duration and this `manifest.json` structure (annotation bounds must fit the audio):
 
