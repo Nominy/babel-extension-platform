@@ -1,3 +1,4 @@
+export declare const L0_TIMING_STATUS_VERSION: 1;
 export declare const GOLD_DRAFTING_VERSION_ATTRIBUTE: 'data-babel-gold-drafting-version';
 export declare const L0_TIMING_STATUS_ATTRIBUTE: 'data-babel-gold-l0-timing';
 export declare const L0_TIMING_UPDATE_MESSAGE: 'babel-gold-drafting:l0-timing-update';
@@ -32,5 +33,7 @@ export interface L0TimingReplayRequest {
   version: 1;
   reviewActionId: string;
 }
+export declare function isL0TimingStatusProgress(value: unknown): value is L0TimingStatusProgress;
+export declare function isL0TimingStatus(value: unknown): value is L0TimingStatus;
 export declare function readL0TimingStatus(documentRef?: Document | null): L0TimingStatus | null;
 export declare function readGoldDraftingVersion(documentRef?: Document | null): string | null;
