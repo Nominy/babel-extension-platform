@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { silentPcm16Wav } from './scenarios.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
@@ -28,12 +29,7 @@ function halveAmplitude(bytes, track) {
     || !((format.code === 1 && format.bits === 16) || (format.code === 3 && format.bits === 32))
     || format.align !== format.bits / 8 || format.byteRate !== format.rate * format.align
     || data.length !== track.frameCount * format.align) fail('Enhancement fixture source clock mismatch');
-  const output = Buffer.alloc(44 + track.frameCount * 2);
-  output.write('RIFF'); output.writeUInt32LE(output.length - 8, 4); output.write('WAVEfmt ', 8);
-  output.writeUInt32LE(16, 16); output.writeUInt16LE(1, 20); output.writeUInt16LE(1, 22);
-  output.writeUInt32LE(track.sampleRate, 24); output.writeUInt32LE(track.sampleRate * 2, 28);
-  output.writeUInt16LE(2, 32); output.writeUInt16LE(16, 34); output.write('data', 36);
-  output.writeUInt32LE(track.frameCount * 2, 40);
+  const output = silentPcm16Wav(track.sampleRate, track.frameCount);
   for (let frame = 0; frame < track.frameCount; frame++) {
     const sample = format.code === 1 ? data.readInt16LE(frame * 2) / 32768 : data.readFloatLE(frame * 4);
     if (!Number.isFinite(sample)) fail('Nonfinite enhancement fixture PCM');

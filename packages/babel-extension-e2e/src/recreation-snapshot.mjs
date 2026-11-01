@@ -13,6 +13,7 @@ const codeExtensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
 const forbidden = /(?:^|\/)(?:node_modules|\.git|exports|fixture|fixtures|artifacts|probes?|babel_experiment|ported|source)(?:\/|$)|(?:^|\/)\.env(?:\.|$)|\.(?:wav|mp3|mp4|ogg|flac|webm|log|map)$/i;
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
+const overlaps = (left, right) => left === right || left.startsWith(`${right}${sep}`) || right.startsWith(`${left}${sep}`);
 
 function safePath(path) {
   if (typeof path !== 'string' || !path || isAbsolute(path) || path.includes('\\') || path.includes(':') || path.split('/').some((part) => !part || part === '.' || part === '..') || forbidden.test(path)) {
@@ -134,7 +135,7 @@ function assetReferences(path, text, postcss, valueParser) {
 async function refreshRecreationSnapshot({ sourceDir = defaultSourceDir, snapshotDir = defaultSnapshotDir, provenancePath = 'src/recovered/generated/moduleManifest.json' } = {}) {
   const source = resolve(sourceDir);
   const target = resolve(snapshotDir);
-  if (target === source || target.startsWith(`${source}${sep}`) || source.startsWith(`${target}${sep}`)) throw new Error('Snapshot and source directories must not overlap.');
+  if (overlaps(source, target)) throw new Error('Snapshot and source directories must not overlap.');
   const pkg = JSON.parse(await regularFile(source, 'package.json'));
   const lock = JSON.parse(await regularFile(source, 'package-lock.json'));
   validateDependencies(pkg, lock);
@@ -226,7 +227,7 @@ export async function materializeRecreationSnapshot({ destinationDir, snapshotDi
   if (!destinationDir) throw new Error('materializeRecreationSnapshot requires destinationDir.');
   const source = resolve(snapshotDir);
   const destination = resolve(destinationDir);
-  if (destination === source || destination.startsWith(`${source}${sep}`) || source.startsWith(`${destination}${sep}`)) throw new Error('Materialization destination must not overlap the snapshot.');
+  if (overlaps(source, destination)) throw new Error('Materialization destination must not overlap the snapshot.');
   const manifestBytes = await regularFile(source, 'manifest.json');
   const checksum = (await regularFile(source, 'manifest.sha256')).toString('utf8');
   if (checksum !== `${hash(manifestBytes)}  manifest.json\n`) throw new Error('Recreation snapshot manifest checksum mismatch.');

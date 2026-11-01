@@ -127,12 +127,18 @@ export function createScenario(name = 'baseline', overrides = {}, baseURL = '') 
   return state;
 }
 
-export function makeWav(speaker, audio) {
-  const frames = Math.round(audio.duration * audio.sampleRate);
+/** A silent mono PCM16 WAV with a canonical 44-byte header. */
+export function silentPcm16Wav(sampleRate, frames) {
   const bytes = Buffer.alloc(44 + frames * 2);
   bytes.write('RIFF', 0); bytes.writeUInt32LE(bytes.length - 8, 4); bytes.write('WAVEfmt ', 8); bytes.writeUInt32LE(16, 16);
-  bytes.writeUInt16LE(1, 20); bytes.writeUInt16LE(1, 22); bytes.writeUInt32LE(audio.sampleRate, 24); bytes.writeUInt32LE(audio.sampleRate * 2, 28);
+  bytes.writeUInt16LE(1, 20); bytes.writeUInt16LE(1, 22); bytes.writeUInt32LE(sampleRate, 24); bytes.writeUInt32LE(sampleRate * 2, 28);
   bytes.writeUInt16LE(2, 32); bytes.writeUInt16LE(16, 34); bytes.write('data', 36); bytes.writeUInt32LE(frames * 2, 40);
+  return bytes;
+}
+
+export function makeWav(speaker, audio) {
+  const frames = Math.round(audio.duration * audio.sampleRate);
+  const bytes = silentPcm16Wav(audio.sampleRate, frames);
   const windows = audio.voicedWindows[`speaker-${speaker}`] ?? [];
   for (let frame = 0; frame < frames; frame++) {
     const t = frame / audio.sampleRate % 12;

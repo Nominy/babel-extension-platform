@@ -113,8 +113,7 @@ async function preflight(options) {
     await requirePath(sample, '--browser-models=real requires its actual supplied Russian sample WAV as well as manifest/weights.');
     const sampleInfo = await stat(sample);
     if (!sampleInfo.isFile() || sampleInfo.size > 64 * 1024 * 1024) throw new Error('Real browser-model sample must be a regular WAV file no larger than 64 MiB.');
-    const relative = path.relative(await realpath(options.browserModelDir), await realpath(sample));
-    if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Real browser-model sample resolves outside its configured directory.');
+    if (!isInside(await realpath(options.browserModelDir), await realpath(sample))) throw new Error('Real browser-model sample resolves outside its configured directory.');
     const { wavInfo } = await import('../fixture-data/speech-fixtures.mjs');
     const { duration } = wavInfo(await readFile(sample));
     if (duration > 15) throw new Error('Real browser-model sample-russian-15s.wav must be no longer than 15 seconds.');
@@ -127,6 +126,16 @@ async function preflight(options) {
   return options;
 }
 
+// Both paths must already be realpath-resolved.
+function isInside(root, filename) {
+  const relative = path.relative(root, filename);
+  return !relative.startsWith('..') && !path.isAbsolute(relative);
+}
+
+function importModuleSource(source) {
+  return import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+}
+
 async function validateBrowserModelDirectory(directory) {
   const source = path.join(repositoryDir, 'drafting/gold-drafting-extension/src/core/local-model-bundle.ts');
   const requireGold = createRequire(path.join(repositoryDir, 'drafting/gold-drafting-extension/package.json'));
@@ -136,13 +145,12 @@ async function validateBrowserModelDirectory(directory) {
       resolveDir: path.dirname(source), sourcefile: source },
     bundle: true, write: false, platform: 'node', format: 'esm', target: 'node22',
   });
-  const { validateManifest } = await import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].contents).toString('base64')}`);
+  const { validateManifest } = await importModuleSource(result.outputFiles[0].contents);
   const manifest = validateManifest(JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')));
   const root = await realpath(directory);
   for (const file of manifest.files) {
     const filename = await realpath(path.join(root, file.path));
-    const relative = path.relative(root, filename);
-    if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error(`Browser model file escapes fixture directory: ${file.path}`);
+    if (!isInside(root, filename)) throw new Error(`Browser model file escapes fixture directory: ${file.path}`);
     if ((await stat(filename)).size !== file.bytes) throw new Error(`Browser model byte size mismatch: ${file.path}`);
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(filename)) hash.update(chunk);
@@ -338,7 +346,7 @@ async function productionNanoSessionOptions() {
   const { outputText } = ts.transpileModule(`export default ${declarations[0].initializer.getText(source)};`, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
   });
-  return (await import(`data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`)).default;
+  return (await importModuleSource(outputText)).default;
 }
 
 async function assertNanoAvailable(options, directory) {

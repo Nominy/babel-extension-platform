@@ -99,6 +99,16 @@ function validateAnnotations(rows) {
     if (row.type === 'transcription' && (!Number.isFinite(row.startTimeInSeconds) || !Number.isFinite(row.endTimeInSeconds) || row.startTimeInSeconds < 0 || row.endTimeInSeconds <= row.startTimeInSeconds)) throw new HttpError(400, `Invalid annotation time range: ${row.id}`);
   }
 }
+// One "bytes=start-[end]" range; unsatisfiable ranges are 416 with the full size.
+function byteRange(req, res, size, label) {
+  if (!req.headers.range) return { start: 0, end: size - 1, status: 200 };
+  const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range);
+  if (!range) throw new HttpError(416, `Unsupported ${label.toLowerCase()} byte range`);
+  const start = Number(range[1]), end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+  if (start > end) { res.setHeader('Content-Range', `bytes */${size}`); throw new HttpError(416, `${label} byte range outside file`); }
+  res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+  return { start, end, status: 206 };
+}
 
 export async function startScenarioServer(options = {}) {
   const { port = 0, ai = 'placeholder', browserModels = 'placeholder', browserModelDir = process.env.BABEL_E2E_BROWSER_MODEL_DIR } = options;
@@ -178,6 +188,10 @@ export async function startScenarioServer(options = {}) {
       .map(a => ({ id: a.actionId, reviewActionId: a.actionId, level: a.actionLevel, actionLevel: a.actionLevel,
         workerId: a.actionWorkerId, createdAt: a.createdAt ?? FIXED_TIME, decision: a.actionDecision }));
   }
+  function requireProject(body) {
+    requireObject(body); requireString(body.projectId, 'projectId');
+    if (body.projectId !== state.project.projectId) throw new HttpError(404, 'Project not found', 'NOT_FOUND');
+  }
   function procedure(name, body) {
     switch (name) {
       case 'transcriptions.getWorkerPermissionsForProject': return state.permissions;
@@ -247,16 +261,10 @@ export async function startScenarioServer(options = {}) {
       case 'transcriptionFeedbackForm.getFeedbackReceived': actionById(body?.reviewActionId); return state.feedbackReceived;
       case 'worker.getProjects': case 'worker.getProjectsWithAvailability': return [{ ...state.project, availableTasks: state.noWork || state.submitted ? 0 : 1 }];
       case 'worker.getProjectById': return state.project;
-      case 'project.getProjectStyleGuide':
-        requireObject(body);
-        requireString(body.projectId, 'projectId');
-        if (body.projectId !== state.project.projectId) throw new HttpError(404, 'Project not found', 'NOT_FOUND');
-        return state.projectStyleGuide;
+      case 'project.getProjectStyleGuide': requireProject(body); return state.projectStyleGuide;
       case 'project.listProjectDocuments':
       case 'project.getProjectDocument': {
-        requireObject(body);
-        requireString(body.projectId, 'projectId');
-        if (body.projectId !== state.project.projectId) throw new HttpError(404, 'Project not found', 'NOT_FOUND');
+        requireProject(body);
         const guide = state.projectStyleGuide;
         const document = guide ? { documentId: guide.id, kind: 'markdown', label: 'Style guide',
           name: 'Project Style Guide', showInTaskTool: true,
@@ -285,11 +293,7 @@ export async function startScenarioServer(options = {}) {
       case 'transcriptions.getTtsOriginalScript': return state.ttsOriginalScript ?? null;
       case 'transcriptions.getTtsTranscriptionWords': return state.ttsTranscriptionWords ?? null;
       case 'transcriptions.getForeignTagDictionary': return state.foreignTagDictionary ?? { buildId: 'e2e-foreign-v1', language: 'RU', defaultVerdict: 'low', autoTag: [], entries: [] };
-      case 'transcriptions.getForeignCodeDictionary':
-        requireObject(body);
-        requireString(body.projectId, 'projectId');
-        if (body.projectId !== state.project.projectId) throw new HttpError(404, 'Project not found', 'NOT_FOUND');
-        return state.foreignCodeDictionary;
+      case 'transcriptions.getForeignCodeDictionary': requireProject(body); return state.foreignCodeDictionary;
       case 'tts.getTagNamesByType': return state.ttsTagNames ?? [];
       case 'backgroundNoise.getNoiseEventsForRecordings': return state.noiseEvents ?? [];
       default: throw new HttpError(404, `Unknown E2E tRPC procedure: ${name}`, 'NOT_FOUND');
@@ -408,6 +412,13 @@ export async function startScenarioServer(options = {}) {
     }
     throw new HttpError(404, `Unknown E2E review session operation: ${operation}`);
   }
+  async function cachedTiming(req, body) {
+    requireObject(body); requireString(body.taskId, 'taskId');
+    const entry = timingCache.get(body.taskId);
+    if (!entry) throw new HttpError(404, 'Timestamp data is not cached');
+    if (req.headers.authorization !== `Bearer ${entry.token}`) throw new HttpError(403, 'Invalid timing access token');
+    return entry.result ?? await entry.promise;
+  }
   async function route(req, res, url, parsed, control) {
     const path = url.pathname, method = req.method, body = parsed.body;
     if (path === '/health' && method === 'GET') return { status: 'ok', service: 'babel-e2e-scenario', ai, browserModels };
@@ -451,19 +462,9 @@ export async function startScenarioServer(options = {}) {
       requireObject(body); if (!Array.isArray(body.groups) || !body.groups.length) throw new HttpError(400, 'Redistribution groups must be a non-empty array');
       return generated('broker-redistribute', body, parsed, req);
     }
-    if (path === '/v1/timing/lookup' && method === 'POST') {
-      requireObject(body); requireString(body.taskId, 'taskId');
-      const entry = timingCache.get(body.taskId);
-      if (!entry) throw new HttpError(404, 'Timestamp data is not cached');
-      if (req.headers.authorization !== `Bearer ${entry.token}`) throw new HttpError(403, 'Invalid timing access token');
-      return entry.result ?? await entry.promise;
-    }
+    if (path === '/v1/timing/lookup' && method === 'POST') return cachedTiming(req, body);
     if (path === '/v1/draft' && method === 'POST') {
-      requireObject(body); requireString(body.taskId, 'taskId');
-      const entry = timingCache.get(body.taskId);
-      if (!entry) throw new HttpError(404, 'Timestamp data is not cached');
-      if (req.headers.authorization !== `Bearer ${entry.token}`) throw new HttpError(403, 'Invalid timing access token');
-      const timing = entry.result ?? await entry.promise;
+      const timing = await cachedTiming(req, body);
       return generated('local-draft', { ...body, timing, tracks: timing.tracks.map(({ lane }, index) => ({ lane, fieldName: `audio:${index + 1}` })) }, parsed, req);
     }
     if (path === '/v1/transcribe' && method === 'POST') {
@@ -563,14 +564,8 @@ export async function startScenarioServer(options = {}) {
       const speaker = Number(audioMatch?.[1] ?? 1);
       if (speaker > state.audio.laneCount) throw new HttpError(404, 'Audio lane absent in this scenario');
       if (!audioCache.has(speaker)) audioCache.set(speaker, state.audio.fixture === 'speech' ? speech.tracks.get(speaker) : makeWav(speaker, state.audio));
-      const bytes = audioCache.get(speaker); let start = 0, end = bytes.length - 1, status = 200;
-      if (req.headers.range) {
-        const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range);
-        if (!range) throw new HttpError(416, 'Unsupported audio byte range');
-        start = Number(range[1]); end = range[2] ? Math.min(Number(range[2]), end) : end;
-        if (start > end) { res.setHeader('Content-Range', `bytes */${bytes.length}`); throw new HttpError(416, 'Audio byte range outside file'); }
-        status = 206; res.setHeader('Content-Range', `bytes ${start}-${end}/${bytes.length}`);
-      }
+      const bytes = audioCache.get(speaker);
+      const { start, end, status } = byteRange(req, res, bytes.length, 'Audio');
       res.writeHead(status, { 'Content-Type': 'audio/wav', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1 });
       res.end(method === 'HEAD' ? undefined : bytes.subarray(start, end + 1)); return { syntheticAudio: true, speaker, bytes: end - start + 1 };
     }
@@ -578,29 +573,16 @@ export async function startScenarioServer(options = {}) {
       const relative = decodeURIComponent(path.slice(BROWSER_MODEL_BASE_PATH.length + 1));
       if (!relative || relative.split(/[\\/]/).some((p) => !p || p === '.' || p === '..')) throw new HttpError(400, 'Invalid model fixture path');
       const negativeFixture = state.controls.models?.inferenceError === true && relative !== 'sample-russian-15s.wav';
-      let bytes;
+      const contentType = relative.endsWith('.json') ? 'application/json' : 'application/octet-stream';
       if (browserModels === 'real' && !negativeFixture) {
         let file;
         try { file = await realpath(resolve(modelRoot, relative)); } catch { throw new HttpError(404, 'Local model file not found'); }
         if (!file.startsWith(modelRoot + sep)) throw new HttpError(403, 'Model path leaves configured directory');
         const info = await stat(file);
         if (!info.isFile()) throw new HttpError(404, 'Local model file not found');
-        let start = 0, end = info.size - 1, status = 200;
-        if (req.headers.range) {
-          const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range);
-          if (!range) throw new HttpError(416, 'Unsupported model byte range');
-          start = Number(range[1]);
-          end = range[2] ? Math.min(Number(range[2]), end) : end;
-          if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end) {
-            res.setHeader('Content-Range', `bytes */${info.size}`);
-            throw new HttpError(416, 'Model byte range outside file');
-          }
-          status = 206;
-          res.setHeader('Content-Range', `bytes ${start}-${end}/${info.size}`);
-        }
+        const { start, end, status } = byteRange(req, res, info.size, 'Model');
         if (control.corrupt) res.setHeader('X-Babel-E2E-Negative-Fixture', 'model-byte-corruption');
-        res.writeHead(status, { 'Content-Type': relative.endsWith('.json') ? 'application/json' : 'application/octet-stream',
-          'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' });
+        res.writeHead(status, { 'Content-Type': contentType, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' });
         if (method === 'HEAD') res.end();
         else if (control.corrupt) {
           let changed = false;
@@ -613,15 +595,14 @@ export async function startScenarioServer(options = {}) {
           await pipeline(createReadStream(file, { start, end }), corruptFirstByte, res);
         } else await pipeline(createReadStream(file, { start, end }), res);
         return { modelFile: relative, bytes: end - start + 1, transportFixture: false, corrupted: control.corrupt === true };
-      } else {
-        const models = negativeFixture ? errorModels : fixtureModels;
-        if (negativeFixture) res.setHeader('X-Babel-E2E-Negative-Fixture', 'invalid-inference-model');
-        if (relative === 'manifest.json') return models.manifest;
-        bytes = models.files.get(relative);
-        if (!bytes) throw new HttpError(404, `Unknown model fixture file: ${relative}`);
       }
+      const models = negativeFixture ? errorModels : fixtureModels;
+      if (negativeFixture) res.setHeader('X-Babel-E2E-Negative-Fixture', 'invalid-inference-model');
+      if (relative === 'manifest.json') return models.manifest;
+      let bytes = models.files.get(relative);
+      if (!bytes) throw new HttpError(404, `Unknown model fixture file: ${relative}`);
       if (control.corrupt) { bytes = Buffer.from(bytes); bytes[0] ^= 255; }
-      res.writeHead(200, { 'Content-Type': relative.endsWith('.json') ? 'application/json' : 'application/octet-stream', 'Content-Length': bytes.length }); res.end(method === 'HEAD' ? undefined : bytes); return { modelFile: relative, bytes: bytes.length, transportFixture: true, negativeFixture: negativeFixture ? 'invalid-inference-model' : null, corrupted: control.corrupt === true };
+      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': bytes.length }); res.end(method === 'HEAD' ? undefined : bytes); return { modelFile: relative, bytes: bytes.length, transportFixture: true, negativeFixture: negativeFixture ? 'invalid-inference-model' : null, corrupted: control.corrupt === true };
     }
     throw new HttpError(404, `Unknown E2E endpoint: ${method} ${path}`);
   }

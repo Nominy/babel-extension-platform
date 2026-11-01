@@ -85,8 +85,9 @@ async function observeExtensionErrors(context, events) {
       events.push({ type: 'target-observer', target: info.url, message: error.message });
     }
   };
-  session.on('Target.targetCreated', ({ targetInfo }) => { const task = attach(targetInfo); pending.add(task); task.finally(() => pending.delete(task)); });
-  session.on('Target.targetInfoChanged', ({ targetInfo }) => { const task = attach(targetInfo); pending.add(task); task.finally(() => pending.delete(task)); });
+  const observe = ({ targetInfo }) => { const task = attach(targetInfo); pending.add(task); task.finally(() => pending.delete(task)); };
+  session.on('Target.targetCreated', observe);
+  session.on('Target.targetInfoChanged', observe);
   session.on('Target.receivedMessageFromTarget', ({ message, targetId }) => {
     const event = JSON.parse(message);
     if (event.method === 'Runtime.exceptionThrown') events.push({ type: 'worker-error', targetId, details: event.params.exceptionDetails });
