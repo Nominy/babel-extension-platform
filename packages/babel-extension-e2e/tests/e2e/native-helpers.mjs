@@ -172,12 +172,43 @@ export async function ready(page, count = 4) {
   }
 }
 
+// True when the turn's Slate model (not only the DOM) selects its whole text.
+function slateSelectsWholeTurn(element) {
+  const key = Object.keys(element).find(key => key.startsWith('__reactFiber$'));
+  let editor = null;
+  for (let fiber = key && element[key]; fiber && !editor; fiber = fiber.return) {
+    const candidate = fiber.memoizedProps?.editor;
+    if (Array.isArray(candidate?.children) && typeof candidate.apply === 'function') editor = candidate;
+  }
+  if (!editor?.selection) return false;
+  const edge = last => {
+    const path = [];
+    let node = editor;
+    while (!('text' in node)) {
+      const index = last ? node.children.length - 1 : 0;
+      path.push(index);
+      node = node.children[index];
+    }
+    return { path, offset: last ? node.text.length : 0 };
+  };
+  const start = edge(false), end = edge(true);
+  const at = (point, expected) => point.offset === expected.offset &&
+    point.path.length === expected.path.length && point.path.every((index, depth) => index === expected.path[depth]);
+  const { anchor, focus } = editor.selection;
+  return (at(anchor, start) && at(focus, end)) || (at(anchor, end) && at(focus, start));
+}
+
 export async function fillText(editor, content) {
   // Native focus mounts Slate. Its selection is model-owned: use the real
   // select-all gesture rather than Playwright.fill's DOM-only selection.
   await editor.focus();
   await expect(editor).toHaveAttribute('contenteditable', 'true');
-  await editor.press('ControlOrMeta+A');
+  // A native re-render (e.g. the seek that focusing a turn can trigger) restores Slate's model
+  // selection over a DOM select-all Slate has not read yet; edit only once the model selects all.
+  await expect(async () => {
+    await editor.press('ControlOrMeta+A');
+    expect(await editor.evaluate(slateSelectsWholeTurn)).toBe(true);
+  }).toPass({ timeout: 5_000 });
   if (content.length) await editor.page().keyboard.insertText(content);
   else await editor.press('Backspace');
 }
@@ -196,7 +227,12 @@ export async function history(page, operation) {
 
 export async function rowMenu(page, index, name) {
   const trigger = row(page, index).locator('button[aria-haspopup="menu"]');
-  if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click();
+  if (await trigger.getAttribute('aria-expanded') !== 'true') {
+    // A closing native menu keeps its outside-dismiss layer through its exit animation; reopening
+    // it then is dismissed by the same pointerdown, so open only once no menu is still closing.
+    await expect(page.locator('[role="menu"][data-state="closed"]')).toHaveCount(0);
+    await trigger.click();
+  }
   await page.getByRole('menuitem', { name, exact: true }).click();
 }
 
