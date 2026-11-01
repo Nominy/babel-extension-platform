@@ -521,7 +521,8 @@ async function run(args = process.argv.slice(2)) {
     const identity = await fetch(`${baseURL}/__e2e__/state`);
     if (!identity.ok || !(await identity.json()).scenario) throw new Error('Recreation scenario proxy readiness failed; refusing to launch against an unrelated server.');
     const descriptor = path.join(work, 'run.json');
-    await writeFile(descriptor, JSON.stringify({ ...options, baseURL, apiURL: api.url, extensions, work, artifactDir }));
+    // Playwright learns the output directory from BABEL_E2E_OUTPUT; fixtures read the rest.
+    await writeFile(descriptor, JSON.stringify({ ...options, baseURL, apiURL: api.url, extensions, work }));
     console.log(`Babel E2E: ${baseURL}; AI=${options.ai}; ONNX=${options.browserModels}; Nano=${options.nano}`);
     code = await playwright(playwrightArgs, { BABEL_E2E_RUN: descriptor, BABEL_E2E_OUTPUT: artifactDir });
     return code;
