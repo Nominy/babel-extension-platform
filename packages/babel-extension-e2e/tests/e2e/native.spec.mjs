@@ -16,6 +16,8 @@ test.use({ extensions: [], scenario: 'baseline' });
 const ORIGINAL = 'Привет, это тестовая запись.';
 const EDITED = 'Привет, это исправленная запись.';
 const ACTION = '22222222-2222-4222-8222-222222222222';
+// Since recreation c63ef1c, native read-only sessions keep turn text editable locally under this note.
+const READ_ONLY_LOCAL_EDITS = 'Read-only: edits are not saved';
 
 async function installSharedRuntime(page) {
   const bundled = await build({
@@ -78,7 +80,8 @@ test('shared turn bindings retain pending raw text, native undo and full identit
   expect(await page.evaluate(() => window.BabelRuntimeTest.readBabelTranscriptBindings().readOnly)).toBe(true);
   expect(await page.evaluate(() => window.BabelRuntimeTest.readBabelSessionState()))
     .toEqual({ reviewActionId: ACTION, readOnly: true });
-  await expect(page.locator('[data-slate-editor], [aria-label="Edit turn text"]')).toHaveCount(0);
+  await expect(page.getByText(READ_ONLY_LOCAL_EDITS, { exact: true })).toBeVisible();
+  await expect(speaker(page, 0)).toBeDisabled();
 });
 
 test('shared session and playback hot-path measurement preserves native clocks and filters', async ({ page }, testInfo) => {
@@ -128,13 +131,12 @@ test('shared session and playback hot-path measurement preserves native clocks a
   expect(measurement.equivalentSession).toBe(true);
   expect(measurement.equivalentTurn).toBe(true);
   expect(measurement.annotationEnumerations).toBe(0);
-  await page.evaluate(() => {
-    const playback = window.BabelRuntimeTest.readBabelPlaybackBindings();
-    playback.setSpeed('1.5');
-    playback.seekToTime(1);
-  });
-  await expect.poll(async () => (await audio(page)).map(track => track.currentTime)).toEqual([1, 1]);
+  // Since recreation cf22998, native pitch-preserving rate changes are asynchronous and restore the
+  // position read when the change began, so seek only once the requested rate is applied.
+  await page.evaluate(() => window.BabelRuntimeTest.readBabelPlaybackBindings().setSpeed('1.5'));
   await expect.poll(async () => (await audio(page)).map(track => track.playbackRate)).toEqual([1.5, 1.5]);
+  await page.evaluate(() => window.BabelRuntimeTest.readBabelPlaybackBindings().seekToTime(1));
+  await expect.poll(async () => (await audio(page)).map(track => track.currentTime)).toEqual([1, 1]);
   await page.getByRole('button', { name: 'Play all tracks', exact: true }).click();
   const clocks = await page.evaluate(async () => {
     const samples = [];
@@ -333,10 +335,10 @@ test('real WebAudio transport plays, pauses, seeks both lanes, and applies playb
 test('native Mute controls silence only their own lane and zoom/collapse preserve regions', async ({ page }) => {
   await ready(page);
   await audioReady(page);
-  // The captured UI labels its Mute button "Solo track"; its real behavior is lane mute.
-  await page.getByRole('button', { name: 'Solo track', exact: true }).first().click();
+  // Since recreation cf22998 the lane mute toggle is labelled "Mute"/"Unmute" (formerly "Solo track"/"Unsolo track").
+  await page.getByRole('button', { name: 'Mute', exact: true }).first().click();
   await expect.poll(async () => (await audio(page)).map(track => track.volume)).toEqual([0, 1]);
-  await page.getByRole('button', { name: 'Unsolo track', exact: true }).click();
+  await page.getByRole('button', { name: 'Unmute', exact: true }).click();
   await expect.poll(async () => (await audio(page)).map(track => track.volume)).toEqual([1, 1]);
   const region = waveformRegion(page, 'row-1');
   const before = await region.boundingBox();
@@ -395,11 +397,13 @@ test('lint errors block submit until repaired, then confirmation submits the edi
   await listenThrough(page);
   const submit = page.getByRole('button', { name: 'Submit Review', exact: true });
   await editText(page, 0, '');
-  await expect(row(page, 0).locator('div.border-red-200')).toBeVisible();
+  // A committed (no longer edited) turn reports its lint result through its native status indicator;
+  // the detailed issue boxes render only while a turn is being edited.
+  await expect(row(page, 0).getByRole('img', { name: 'Segment cannot have empty text.', exact: true })).toBeVisible();
   await expect(submit).toBeDisabled();
   expect(calls(await babel.state(), SUBMIT)).toHaveLength(0);
   await editText(page, 0, EDITED);
-  await expect(row(page, 0).locator('div.border-red-200')).toHaveCount(0);
+  await expect(row(page, 0).getByRole('img', { name: 'No issues', exact: true })).toBeVisible();
   await expect(submit).toBeEnabled();
   await submit.click();
   const dialog = page.getByRole('dialog', { name: 'Confirm Submission' });
@@ -437,22 +441,27 @@ test('a delayed save has a pending guard and a rejected save retains edits for a
   await expect.poll(() => readText(text(page, 0))).toBe(retryText);
 });
 
-test('read-only review disallows local edits and persistence, including after reload', async ({ page, babel }) => {
+test('read-only review keeps text edits local and never persists them, including after reload', async ({ page, babel }) => {
   await babel.reset('readonly', { route: `/transcription/RU-tx-gold-non-bg?reviewActionId=${ACTION}` });
   await ready(page);
   await expect(page.getByText(/No changes will persist during this read only session/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Submit Review', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^(Save|Saved)$/ })).toHaveCount(0);
-  await expect(page.locator(TEXT)).toHaveCount(0);
+  await expect(page.getByText(READ_ONLY_LOCAL_EDITS, { exact: true })).toBeVisible();
   await expect(speaker(page, 0)).toBeDisabled();
   await expect(rows(page).locator('button[aria-haspopup="menu"]')).toHaveCount(0);
   await expect(row(page, 0)).toContainText(ORIGINAL);
+  await editText(page, 0, EDITED);
+  await expect.poll(() => readText(text(page, 0))).toBe(EDITED);
+  await expect(page.getByRole('button', { name: /^(Save|Saved)$/ })).toHaveCount(0);
   expect(calls(await babel.state(), SAVE)).toHaveLength(0);
   expect(calls(await babel.state(), SUBMIT)).toHaveLength(0);
   await page.reload();
   await ready(page);
-  await expect(row(page, 0)).toContainText(ORIGINAL);
-  await expect(page.locator(TEXT)).toHaveCount(0);
+  await expect.poll(() => readText(text(page, 0))).toBe(ORIGINAL);
+  await expect(page.getByText(READ_ONLY_LOCAL_EDITS, { exact: true })).toBeVisible();
+  expect(calls(await babel.state(), SAVE)).toHaveLength(0);
+  expect((await babel.state()).action.annotations.find(annotation => annotation.id === 'row-1').content).toBe(ORIGINAL);
 });
 
 test('diff comparison fetches the selected reference and renders changed text before returning to rows', async ({ page, babel }) => {
@@ -480,7 +489,8 @@ test('native task lookup validates empty input and opens the requested action re
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText(/No changes will persist during this read only session/)).toBeVisible();
   await expect(row(page, 0)).toContainText(ORIGINAL);
-  await expect(page.locator(TEXT)).toHaveCount(0);
+  await expect(page.getByText(READ_ONLY_LOCAL_EDITS, { exact: true })).toBeVisible();
+  await expect(speaker(page, 0)).toBeDisabled();
 });
 
 test('an empty queue shows the native no-work decision and returns to projects', async ({ page, babel }) => {
@@ -497,6 +507,8 @@ test('warning acknowledgment gates submit and can be revoked without changing tr
   await ready(page);
   await listenThrough(page);
   await editText(page, 0, 'Привет (это тестовая запись).');
+  // Native issue details and their actions render only while the turn is being edited.
+  await text(page, 0).click();
   const warning = row(page, 0).getByRole('button', { name: 'My transcription is correct', exact: true });
   const submit = page.getByRole('button', { name: 'Submit Review', exact: true });
   await expect(warning).toBeVisible();
