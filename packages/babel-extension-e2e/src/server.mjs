@@ -551,7 +551,8 @@ export async function startScenarioServer(options = {}) {
         throw new HttpError(403, 'Enhancement queue owner does not match');
       }
       if (ai === 'local') return generated('local-queue', { requestId }, parsed, req);
-      if (!state.queue[requestId]) throw new HttpError(404, 'L0 request not admitted yet'); return state.queue[requestId];
+      // Cache hits share the owning request's live record; answer under the polled request ID.
+      if (!state.queue[requestId]) throw new HttpError(404, 'L0 request not admitted yet'); return { ...state.queue[requestId], requestId };
     }
     if (path === '/style-guide/turn-boundaries.svg' && ['GET', 'HEAD'].includes(method)) {
       const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 120" role="img" aria-labelledby="title"><title id="title">A speaker turn bounded by silence</title><rect width="480" height="120" fill="#f8fafc"/><path d="M20 60H100M380 60H460" stroke="#64748b" stroke-width="2"/><rect x="100" y="20" width="280" height="80" rx="6" fill="#dbeafe"/><path d="M110 60h20l10-20 10 40 10-50 10 60 10-40 10 20 10-10h20l10-30 10 60 10-40 10 20 10-10h20l10-20 10 40 10-30 10 20 10-10h20" fill="none" stroke="#2563eb" stroke-width="3"/><text x="25" y="105" font-size="12">Silence</text><text x="175" y="115" font-size="12">Speaker turn</text><text x="400" y="105" font-size="12">Silence</text></svg>');

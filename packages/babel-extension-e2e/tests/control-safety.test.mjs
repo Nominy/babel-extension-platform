@@ -225,6 +225,8 @@ test('cached L0 transcriptions never regress or forge queue state', async (t) =>
   assert.equal(await queue('first'), 'completed');
   assert.equal((await transcribe('second')).status, 200);
   assert.equal(await queue('second'), 'completed');
+  // Gold's L0 client drops queue responses whose requestId differs from the polled one.
+  assert.equal((await (await fetch(`${server.url}/v1/queue/second`)).json()).requestId, 'second');
   assert.equal((await transcribe('first', `Bearer ${'x'.repeat(32)}`)).status, 403);
   assert.equal((await transcribe('forged', `Bearer ${'x'.repeat(32)}`)).status, 403);
   assert.equal(await queue('first'), 'completed');
