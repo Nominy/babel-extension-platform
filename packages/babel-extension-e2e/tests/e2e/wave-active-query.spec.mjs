@@ -30,7 +30,7 @@ test('current leadership callback preserves real native active query and side ef
     [record.arguments[0].expression, 'track'], [leader.expression.expression, 'trackIds'], [table, 'registry'],
     [capture.member(callback, 'update').expression, 'clock'], [record.expression.expression, 'coverage'],
     [excluded.right, 'loopId'], [exclusion.expression, 'exclude'], [active.expression, 'active'], [loop.expression, 'loop'],
-    [capture.member(callback, 'alignPlayingTracks').expression, 'transport'],
+    [loop.arguments[4].expression, 'transport'],
   ].map(([reference, role]) => [reference.getText(capture.ast), role]));
   const factories = Object.fromEntries(['99407', '94846'].map(id => [id, nativeFactorySource(Number(id))]));
   const bundled = await build({ entryPoints: [`${workspace}/babel-helper-extension-repo/src/content/native-render-wave.ts`], bundle: true, write: false, format: 'iife', globalName: 'WaveQueryProduct', platform: 'browser' });
@@ -78,7 +78,7 @@ test('current leadership callback preserves real native active query and side ef
         const values = {
           track: { id }, trackIds: trackIDs, registry,
           clock: { update: time => effects.push(['clock', time]) },
-          transport: { alignPlayingTracks: track => effects.push(['align', track]), playFromTime: time => registry[id].wavesurfer.setTime(time) },
+          transport: { playFromTime: time => registry[id].wavesurfer.setTime(time) },
           coverage: { recordTime: (...args) => effects.push(['coverage', ...args]) }, loopId: 'loop',
           exclude: regionID => { counters.exclusions++; return regionID.startsWith('overlay-'); },
           active: (...args) => effects.push(['active', ...args]),
