@@ -681,17 +681,25 @@ function requestStore(url, accessToken, method, headers = {}, body) {
   });
 }
 
+// The v2 UploadState enum names the pending state IN_PROGRESS; the media.upload
+// reference text calls it UPLOAD_IN_PROGRESS. Accept both spellings.
+function isUploadInProgress(state) {
+  return state === 'IN_PROGRESS' || state === 'UPLOAD_IN_PROGRESS';
+}
+
 async function waitForUploadIfNeeded(initialResult, accessToken, statusUrl, intervalMs, timeoutMs) {
-  if (findDeepProperty(initialResult, 'uploadState') !== 'UPLOAD_IN_PROGRESS') {
+  if (!isUploadInProgress(findDeepProperty(initialResult, 'uploadState'))) {
     return initialResult;
   }
 
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
     await new Promise((resolvePromise) => setTimeout(resolvePromise, intervalMs));
+    // fetchStatus reports the async upload as lastAsyncUploadState, never uploadState.
     const statusResult = await requestStore(statusUrl, accessToken, 'GET');
-    if (findDeepProperty(statusResult, 'uploadState') !== 'UPLOAD_IN_PROGRESS') {
-      return statusResult;
+    const uploadState = statusResult.lastAsyncUploadState;
+    if (!isUploadInProgress(uploadState)) {
+      return { ...statusResult, uploadState };
     }
   }
 

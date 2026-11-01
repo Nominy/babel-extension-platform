@@ -8,7 +8,7 @@ import { loadCwsEnvironment, packExtension, runPublishCws } from '../src/index.m
 const CWS_KEYS = ['CWS_ITEM_URL', 'CWS_PUBLISHER_ID', 'CWS_EXTENSION_ID', 'CWS_CLIENT_ID', 'CWS_CLIENT_SECRET',
   'CWS_REFRESH_TOKEN', 'CWS_ACCESS_TOKEN', 'CWS_ZIP_PATH', 'CWS_PUBLISH_TYPE', 'CWS_SKIP_REVIEW', 'CWS_CANCEL_PENDING'];
 
-async function publisher(t, { argv = [], uploadState = 'SUCCEEDED' } = {}) {
+async function publisher(t, { argv = [], uploadState = 'SUCCEEDED', asyncUploadStates = [] } = {}) {
   const rootDir = await mkdtemp(join(tmpdir(), 'babel-cws-'));
   t.after(() => rm(rootDir, { recursive: true, force: true }));
   await writeFile(join(rootDir, 'manifest.json'), JSON.stringify({ version: '1.0.1' }));
@@ -31,8 +31,10 @@ async function publisher(t, { argv = [], uploadState = 'SUCCEEDED' } = {}) {
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const action = String(url).split(':').at(-1);
     calls.push({ action, body: options.body });
+    const uploaded = calls.some((call) => call.action === 'upload');
     const payload = action === 'fetchStatus'
-      ? { publishedItemRevisionStatus: { state: 'PUBLISHED', distributionChannels: [{ crxVersion: '1.0.0' }] } }
+      ? { publishedItemRevisionStatus: { state: 'PUBLISHED', distributionChannels: [{ crxVersion: '1.0.0' }] },
+        ...(uploaded ? { lastAsyncUploadState: asyncUploadStates.shift() } : {}) }
       : action === 'upload' ? { uploadState } : { state: 'PENDING_REVIEW' };
     return new Response(JSON.stringify(payload), { status: 200 });
   });
@@ -51,6 +53,22 @@ test('a failed upload state never proceeds to publish', async (t) => {
   const { calls, run } = await publisher(t, { uploadState: 'FAILED' });
   await assert.rejects(run(), /upload failed with uploadState=FAILED/);
   assert.deepEqual(calls.map((call) => call.action), ['fetchStatus', 'upload']);
+});
+
+test('an asynchronous upload is polled through fetchStatus until it finishes', async (t) => {
+  const { calls, run } = await publisher(t, {
+    argv: ['--poll-interval-ms', '1'], uploadState: 'IN_PROGRESS', asyncUploadStates: ['IN_PROGRESS', 'SUCCEEDED']
+  });
+  await run();
+  assert.deepEqual(calls.map((call) => call.action), ['fetchStatus', 'upload', 'fetchStatus', 'fetchStatus', 'publish']);
+});
+
+test('a failed asynchronous upload never proceeds to publish', async (t) => {
+  const { calls, run } = await publisher(t, {
+    argv: ['--poll-interval-ms', '1'], uploadState: 'IN_PROGRESS', asyncUploadStates: ['FAILED']
+  });
+  await assert.rejects(run(), /upload status failed with uploadState=FAILED/);
+  assert.deepEqual(calls.map((call) => call.action), ['fetchStatus', 'upload', 'fetchStatus']);
 });
 
 test('a misspelled publish type is rejected before any request', async (t) => {
