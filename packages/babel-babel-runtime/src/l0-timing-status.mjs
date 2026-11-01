@@ -1,3 +1,5 @@
+import { createAttributeSnapshotReader } from './attribute-snapshot.mjs';
+
 const L0_TIMING_STATUS_VERSION = 1;
 /** Gold Drafting publishes its installed version on <html> as soon as its page script boots. */
 export const GOLD_DRAFTING_VERSION_ATTRIBUTE = 'data-babel-gold-drafting-version';
@@ -9,9 +11,6 @@ export const L0_TIMING_REPLAY_REQUEST = 'babel-gold-drafting:l0-timing-replay-re
 
 const STATUSES = ['preparing', 'queued', 'running', 'retrying', 'available', 'unavailable'];
 const MODES = ['local', 'advanced', 'simple'];
-let cachedDocument = null;
-let cachedRaw = null;
-let cachedStatus = null;
 
 function finiteCount(value) {
   return value === undefined || typeof value === 'number' && Number.isFinite(value) && value >= 0;
@@ -38,21 +37,7 @@ function isL0TimingStatus(value) {
       value.error.length > 0 && value.error.length <= 2000);
 }
 
-/** Cross-world readers parse the attribute; event objects are not shared between extension worlds. */
-export function readL0TimingStatus(documentRef = typeof document === 'undefined' ? null : document) {
-  let raw;
-  try { raw = documentRef?.documentElement?.getAttribute(L0_TIMING_STATUS_ATTRIBUTE); } catch { return null; }
-  if (documentRef === cachedDocument && raw === cachedRaw) return cachedStatus;
-  cachedDocument = documentRef;
-  cachedRaw = raw;
-  cachedStatus = null;
-  if (!raw) return null;
-  let value;
-  try { value = JSON.parse(raw); } catch { return null; }
-  if (!isL0TimingStatus(value)) return null;
-  cachedStatus = Object.freeze(value);
-  return cachedStatus;
-}
+export const readL0TimingStatus = createAttributeSnapshotReader(L0_TIMING_STATUS_ATTRIBUTE, isL0TimingStatus);
 
 export function readGoldDraftingVersion(documentRef = typeof document === 'undefined' ? null : document) {
   let raw;
