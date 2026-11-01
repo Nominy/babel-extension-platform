@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { buildExtensions, linkDependencies, packageDir, repositoryDir, requirePath } from './build.mjs';
+import { assertModes, providerEndpoint } from './providers.mjs';
 
 const help = `Babel native editor + actual extension browser E2E (isolated profiles only)
 
@@ -73,8 +74,7 @@ function parseOptions(args) {
       }
     }
   }
-  if (!['placeholder', 'openrouter', 'local'].includes(options.ai)) throw new Error('Invalid --ai; expected placeholder, openrouter or local.');
-  for (const key of ['browserModels', 'nano']) if (!['placeholder', 'real'].includes(options[key])) throw new Error(`Invalid ${key}; expected placeholder or real.`);
+  assertModes(options);
   return { options, playwrightArgs };
 }
 
@@ -86,14 +86,8 @@ export function getCapabilityTags(options) {
 async function preflight(options) {
   const [major, minor] = process.versions.node.split('.').map(Number);
   if (major < 22 || (major === 22 && minor < 14)) throw new Error('Babel E2E requires Node 22.14 or newer.');
-  if (options.ai === 'openrouter' && (!options.openrouterModel || !process.env.OPENROUTER_API_KEY?.trim())) {
-    throw new Error('--ai=openrouter requires --openrouter-model and OPENROUTER_API_KEY. The default never reads this key.');
-  }
-  if (options.ai === 'local') {
-    if (!options.localEngineUrl) throw new Error('--ai=local requires --local-engine-url; start and provision the real local engine explicitly.');
-    const endpoint = new URL(options.localEngineUrl);
-    if (!['http:', 'https:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) throw new Error('Local engine URL must be HTTP(S), without credentials.');
-  }
+  // The scenario gateway repeats this before dispatch; failing here avoids building first.
+  providerEndpoint(options);
   if (options.ai !== 'openrouter' && options.openrouterModel) throw new Error('--openrouter-model requires --ai=openrouter.');
   if (options.ai !== 'local' && options.localEngineUrl) throw new Error('--local-engine-url requires --ai=local.');
   if (options.browserExecutable && options.nano !== 'real') throw new Error('--browser-executable is reserved for explicit --nano=real provisioned-browser verification.');

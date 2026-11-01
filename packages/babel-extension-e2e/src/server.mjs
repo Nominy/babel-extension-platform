@@ -111,8 +111,8 @@ function byteRange(req, res, size, label) {
 }
 
 export async function startScenarioServer(options = {}) {
-  const { port = 0, ai = 'placeholder', browserModels = 'placeholder', browserModelDir = process.env.BABEL_E2E_BROWSER_MODEL_DIR } = options;
-  const gateway = await createProviderGateway({ ...options, ai, browserModels, browserModelDir });
+  const { port = 0, ai = 'placeholder', browserModels = 'placeholder', browserModelDir } = options;
+  const gateway = await createProviderGateway(options);
   const speech = await loadSpeechFixtures(options.speechFixtures);
   let modelRoot;
   if (browserModels === 'real') {

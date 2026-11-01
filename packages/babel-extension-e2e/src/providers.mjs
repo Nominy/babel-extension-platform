@@ -83,6 +83,25 @@ function endpoint(value, label, loopbackOnly = false) {
   assert(!loopbackOnly || loopback, `${label} override is restricted to controlled loopback upstreams.`);
   return url.href.replace(/\/+$/, '');
 }
+
+/** Mode names only: reads no environment, so discovery-only runs can validate their flags. */
+export function assertModes({ ai = 'placeholder', browserModels = 'placeholder', nano = 'placeholder' }) {
+  assert(['placeholder', 'openrouter', 'local'].includes(ai), `Unknown --ai mode: ${ai}`);
+  assert(['placeholder', 'real'].includes(browserModels), `Unknown --browser-models mode: ${browserModels}`);
+  assert(['placeholder', 'real'].includes(nano), `Unknown --nano mode: ${nano}`);
+}
+
+/** The selected real provider's endpoint and credential, resolved without any network access. */
+export function providerEndpoint({ ai = 'placeholder', openrouterModel, localEngineUrl, openrouterBaseURL, environment = process.env }) {
+  if (ai === 'openrouter') {
+    assert(typeof openrouterModel === 'string' && openrouterModel.trim(), '--ai=openrouter requires --openrouter-model.');
+    const key = environment.OPENROUTER_API_KEY;
+    assert(typeof key === 'string' && key.trim(), '--ai=openrouter requires OPENROUTER_API_KEY.');
+    return { key, base: openrouterBaseURL ? endpoint(openrouterBaseURL, 'openrouterBaseURL', true) : OPENROUTER };
+  }
+  if (ai === 'local') return { base: endpoint(localEngineUrl, '--local-engine-url') };
+  return {};
+}
 async function readBounded(res, limit = MAX_OUTPUT_BYTES) {
   assert(Number(res.headers.get('content-length') ?? 0) <= limit, 'Provider response exceeds output byte limit.');
   const reader = res.body?.getReader();
@@ -142,10 +161,8 @@ function validateOutput(kind, body) {
 
 /** No credential lookup or network operation occurs unless its explicit real mode is selected. */
 export async function createProviderGateway(options = {}) {
-  const { ai = 'placeholder', browserModels = 'placeholder', nano = 'placeholder', openrouterModel, localEngineUrl, assertBrowserModels, assertNano, environment = process.env, fetch: fetchImpl = globalThis.fetch, openrouterBaseURL, timeoutMs = 120_000, maxTokens = 2048 } = options;
-  assert(['placeholder', 'openrouter', 'local'].includes(ai), `Unknown --ai mode: ${ai}`);
-  assert(['placeholder', 'real'].includes(browserModels), `Unknown --browser-models mode: ${browserModels}`);
-  assert(['placeholder', 'real'].includes(nano), `Unknown --nano mode: ${nano}`);
+  const { ai = 'placeholder', browserModels = 'placeholder', nano = 'placeholder', openrouterModel, assertBrowserModels, assertNano, fetch: fetchImpl = globalThis.fetch, timeoutMs = 120_000, maxTokens = 2048 } = options;
+  assertModes(options);
   assert(Number.isInteger(maxTokens) && maxTokens > 0 && maxTokens <= MAX_TOKENS, `maxTokens must be between 1 and ${MAX_TOKENS}.`);
   assert(Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 300_000, 'timeoutMs must be between 1 and 300000.');
   if (browserModels === 'real') {
@@ -156,17 +173,12 @@ export async function createProviderGateway(options = {}) {
     assert(typeof assertNano === 'function', '--nano=real requires an actual LanguageModel capability preflight.');
     await assertNano();
   }
-  let key;
-  let base;
+  const { key, base } = providerEndpoint(options);
   const perform = async (url, init = {}) => {
     const signal = init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
     return fetchImpl(url, { ...init, signal, redirect: 'error' });
   };
   if (ai === 'openrouter') {
-    assert(typeof openrouterModel === 'string' && openrouterModel.trim(), '--ai=openrouter requires --openrouter-model.');
-    key = environment.OPENROUTER_API_KEY;
-    assert(typeof key === 'string' && key.trim(), '--ai=openrouter requires OPENROUTER_API_KEY.');
-    base = openrouterBaseURL ? endpoint(openrouterBaseURL, 'openrouterBaseURL', true) : OPENROUTER;
     const catalog = await perform(`${base}/models`, { headers: { Accept: 'application/json' } });
     assert(catalog.ok, `OpenRouter model capability preflight failed (HTTP ${catalog.status}).`);
     const models = JSON.parse(await readBounded(catalog, 8 * MAX_OUTPUT_BYTES)).data;
@@ -175,14 +187,12 @@ export async function createProviderGateway(options = {}) {
     assert(model.architecture?.input_modalities?.includes('audio'), 'Full E2E OpenRouter mode requires an audio-capable model for transcription.');
   }
   if (ai === 'local') {
-    base = endpoint(localEngineUrl, '--local-engine-url');
     const health = await perform(`${base}/health`, { headers: { Accept: 'application/json', 'X-Babel-Local-Engine': '1' } });
     assert(health.ok, `Local engine preflight failed (HTTP ${health.status}).`);
     const status = JSON.parse(await readBounded(health));
     assert(status.ok === true && status.models && status.device, 'Local engine is not ready: provision configured ASR/punctuation models and runtime/device first.');
   }
   return {
-    ai, browserModels, nano, model: ai === 'placeholder' ? PLACEHOLDER_MODEL : openrouterModel ?? 'local',
     async request({ kind, body = {}, audioTracks = [], headers = {}, signal }) {
       assert(KINDS.has(kind), `Unknown inference kind: ${kind}`);
       if (signal?.aborted) throw signal.reason ?? new Error('Inference aborted.');
