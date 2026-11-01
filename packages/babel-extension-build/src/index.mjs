@@ -82,8 +82,17 @@ export async function buildExtension(config) {
   }));
 
   if (watch) {
-    const contexts = await Promise.all(tasks.map((options) => context(options)));
-    await Promise.all(contexts.map((ctx) => ctx.watch()));
+    // A live esbuild context keeps the process alive: never strand one on failure.
+    const created = await Promise.allSettled(tasks.map((options) => context(options)));
+    const contexts = created.filter((result) => result.status === 'fulfilled').map((result) => result.value);
+    try {
+      const failed = created.find((result) => result.status === 'rejected');
+      if (failed) throw failed.reason;
+      await Promise.all(contexts.map((ctx) => ctx.watch()));
+    } catch (error) {
+      await Promise.allSettled(contexts.map((ctx) => ctx.dispose()));
+      throw error;
+    }
     if (config.watchMessage) {
       console.log(config.watchMessage);
     }
