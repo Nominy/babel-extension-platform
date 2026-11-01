@@ -61,8 +61,13 @@ export function createSettingsStore(config) {
         return normalized;
       }
 
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         storage.set({ [config.storageKey]: normalized }, () => {
+          const error = globalThis.chrome?.runtime?.lastError;
+          if (error) {
+            reject(new Error(error.message || 'Settings could not be saved.'));
+            return;
+          }
           resolve(normalized);
         });
       });
