@@ -401,8 +401,10 @@ function parseDotenv(source) {
       continue;
     }
     let value = normalized.slice(equalsIndex + 1).trim();
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-      value = value.slice(1, -1);
+    // A quoted value ends at its closing quote; only text after it may be a comment.
+    const quoted = value.match(/^(["'])(.*?)\1(?:\s+#.*)?$/);
+    if (quoted) {
+      value = quoted[2];
     } else {
       const commentIndex = value.indexOf(' #');
       if (commentIndex >= 0) {

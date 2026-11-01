@@ -97,6 +97,24 @@ test('loaded values follow the same precedence as process.env', async (t) => {
   assert.equal(process.env.CWS_PUBLISHER_ID, 'file-publisher');
 });
 
+test('a quoted dotenv value keeps its exact text before an inline comment', async (t) => {
+  const rootDir = await mkdtemp(join(tmpdir(), 'babel-cws-env-'));
+  const keys = ['CWS_CLIENT_SECRET', 'CWS_REFRESH_TOKEN'];
+  const saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  t.after(async () => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(rootDir, { recursive: true, force: true });
+  });
+  for (const key of keys) delete process.env[key];
+  await writeFile(join(rootDir, '.env'), 'CWS_CLIENT_SECRET="s3cret # kept" # rotated monthly\nCWS_REFRESH_TOKEN=\'token\'\n');
+  const loaded = await loadCwsEnvironment(rootDir);
+  assert.equal(loaded.values.CWS_CLIENT_SECRET, 's3cret # kept');
+  assert.equal(loaded.values.CWS_REFRESH_TOKEN, 'token');
+});
+
 test('packed ZIP entries declare UTF-8 file names', async (t) => {
   const rootDir = await mkdtemp(join(tmpdir(), 'babel-zip-'));
   t.after(() => rm(rootDir, { recursive: true, force: true }));
