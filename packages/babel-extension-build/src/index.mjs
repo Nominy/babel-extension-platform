@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { access, readFile, rm } from 'node:fs/promises';
 import { constants, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
-import { createDeflateRaw } from 'node:zlib';
+import { promisify } from 'node:util';
+import { deflateRaw } from 'node:zlib';
 import { build, context } from 'esbuild';
 
 const DEFAULT_ENV_FILES = ['.env.cws.local', '.env.local', '.env', 'data-deploy'];
@@ -16,9 +17,10 @@ export async function loadCwsEnvironment(rootDir, explicitFilePath) {
     ? resolve(rootDir, explicitFilePath)
     : await findFirstReadableFile(rootDir, DEFAULT_ENV_FILES);
 
+  let format = null;
   if (filePath) {
     const source = await readFile(filePath, 'utf8');
-    const format = looksLikeLegacyDeployData(source) ? 'legacy-deploy-data' : 'dotenv';
+    format = looksLikeLegacyDeployData(source) ? 'legacy-deploy-data' : 'dotenv';
     const parsedValues = format === 'dotenv' ? parseDotenv(source) : parseLegacyDeployData(source);
     // Existing environment variables win, for publishing and secret setup alike.
     for (const [key, value] of Object.entries(parsedValues)) {
@@ -26,10 +28,8 @@ export async function loadCwsEnvironment(rootDir, explicitFilePath) {
         process.env[key] = value;
       }
     }
-    return { filePath, format, values: { ...process.env } };
   }
-
-  return { filePath: null, format: null, values: { ...process.env } };
+  return { filePath, format, values: { ...process.env } };
 }
 
 export function parseItemUrl(itemUrl, label = 'CWS item URL') {
@@ -489,25 +489,15 @@ async function createZip(outPath, entries) {
     offset += local.length + stored.length;
   }
 
-  const centralStart = offset;
-  let centralSize = 0;
-  for (const central of centralHeaders) {
-    parts.push(central);
-    centralSize += central.length;
-  }
-
+  // Disk numbers and the archive comment length stay zero.
+  const centralSize = centralHeaders.reduce((size, central) => size + central.length, 0);
   const eocd = Buffer.alloc(22);
   writeUInt32LE(eocd, 0x06054b50, 0);
-  writeUInt16LE(eocd, 0, 4);
-  writeUInt16LE(eocd, 0, 6);
   writeUInt16LE(eocd, entries.length, 8);
   writeUInt16LE(eocd, entries.length, 10);
   writeUInt32LE(eocd, centralSize, 12);
-  writeUInt32LE(eocd, centralStart, 16);
-  writeUInt16LE(eocd, 0, 20);
-  parts.push(eocd);
-
-  writeFileSync(outPath, Buffer.concat(parts));
+  writeUInt32LE(eocd, offset, 16);
+  writeFileSync(outPath, Buffer.concat([...parts, ...centralHeaders, eocd]));
 }
 
 function crc32(buf) {
@@ -535,17 +525,7 @@ function writeUInt16LE(buf, val, off) {
   buf.writeUInt16LE(val & 0xffff, off);
 }
 
-async function deflate(data) {
-  const chunks = [];
-  const deflater = createDeflateRaw({ level: 9 });
-  deflater.on('data', (chunk) => chunks.push(chunk));
-  deflater.end(data);
-  await new Promise((resolvePromise, rejectPromise) => {
-    deflater.on('end', resolvePromise);
-    deflater.on('error', rejectPromise);
-  });
-  return Buffer.concat(chunks);
-}
+const deflate = promisify((data, callback) => deflateRaw(data, { level: 9 }, callback));
 
 function parseArgs(argv, positionalPolicy) {
   const values = new Map();
@@ -763,16 +743,7 @@ function findDeepProperty(node, targetKey) {
   if (!node || typeof node !== 'object') {
     return null;
   }
-  if (Array.isArray(node)) {
-    for (const entry of node) {
-      const found = findDeepProperty(entry, targetKey);
-      if (found != null) {
-        return found;
-      }
-    }
-    return null;
-  }
-  if (targetKey in node) {
+  if (!Array.isArray(node) && targetKey in node) {
     return node[targetKey];
   }
   for (const value of Object.values(node)) {
