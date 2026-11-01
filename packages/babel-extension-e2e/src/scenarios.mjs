@@ -136,6 +136,33 @@ export function silentPcm16Wav(sampleRate, frames) {
   return bytes;
 }
 
+/**
+ * The one RIFF/WAVE structure walk: declared size equals the file, chunks are padded and
+ * complete, and exactly one fmt and one data chunk exist. `fail(message)` must throw.
+ */
+export function parseWav(bytes, fail = (message) => { throw new Error(message); }) {
+  if (bytes.length < 12 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE'
+    || bytes.readUInt32LE(4) !== bytes.length - 8) fail('invalid RIFF WAVE header or declared length');
+  let format, data;
+  for (let offset = 12; offset < bytes.length;) {
+    if (offset + 8 > bytes.length) fail('truncated WAV chunk header');
+    const id = bytes.toString('ascii', offset, offset + 4), size = bytes.readUInt32LE(offset + 4), start = offset + 8, end = start + size;
+    if (end > bytes.length) fail('WAV chunk exceeds file length');
+    if (id === 'fmt ') {
+      if (format || size < 16) fail('WAV needs exactly one complete fmt chunk');
+      format = { encoding: bytes.readUInt16LE(start), channels: bytes.readUInt16LE(start + 2), sampleRate: bytes.readUInt32LE(start + 4),
+        byteRate: bytes.readUInt32LE(start + 8), blockAlign: bytes.readUInt16LE(start + 12), bits: bytes.readUInt16LE(start + 14) };
+    } else if (id === 'data') {
+      if (data) fail('WAV has more than one data chunk');
+      data = bytes.subarray(start, end);
+    }
+    offset = end + (size & 1);
+    if (offset > bytes.length) fail('truncated WAV chunk padding');
+  }
+  if (!format || !data) fail('WAV needs fmt and data chunks');
+  return { format, data };
+}
+
 export function makeWav(speaker, audio) {
   const frames = Math.round(audio.duration * audio.sampleRate);
   const bytes = silentPcm16Wav(audio.sampleRate, frames);

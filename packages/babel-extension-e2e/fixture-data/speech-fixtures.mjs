@@ -1,5 +1,6 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { resolve, sep, isAbsolute } from 'node:path';
+import { parseWav } from '../src/scenarios.mjs';
 
 function assert(value, message) { if (!value) throw new Error(`Speech fixture: ${message}`); }
 async function containedFile(root, relative) {
@@ -11,23 +12,11 @@ async function containedFile(root, relative) {
   return readFile(path);
 }
 export function wavInfo(bytes) {
-  assert(bytes.length >= 44 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WAVE', 'tracks must be RIFF WAVE files');
-  assert(bytes.readUInt32LE(4) + 8 === bytes.length, 'RIFF declared length must equal file length');
-  let format, dataBytes;
-  for (let offset = 12; offset + 8 <= bytes.length;) {
-    const id = bytes.toString('ascii', offset, offset + 4), length = bytes.readUInt32LE(offset + 4), start = offset + 8;
-    assert(start + length <= bytes.length, 'WAV chunk exceeds file length');
-    if (id === 'fmt ') {
-      assert(length >= 16, 'WAV fmt chunk is incomplete');
-      format = { encoding: bytes.readUInt16LE(start), channels: bytes.readUInt16LE(start + 2), sampleRate: bytes.readUInt32LE(start + 4), byteRate: bytes.readUInt32LE(start + 8), blockAlign: bytes.readUInt16LE(start + 12), bits: bytes.readUInt16LE(start + 14) };
-    }
-    if (id === 'data') dataBytes = length;
-    offset = start + length + (length % 2);
-  }
-  assert(format?.encoding === 1 && format.channels === 1 && format.bits === 16 && format.blockAlign === 2, 'tracks must be mono PCM16 WAV');
+  const { format, data } = parseWav(bytes, (message) => assert(false, message));
+  assert(format.encoding === 1 && format.channels === 1 && format.bits === 16 && format.blockAlign === 2, 'tracks must be mono PCM16 WAV');
   assert(format.sampleRate >= 8000 && format.sampleRate <= 192000 && format.byteRate === format.sampleRate * 2, 'invalid WAV sample rate or byte rate');
-  assert(dataBytes > 0 && dataBytes % 2 === 0, 'WAV must have complete nonempty PCM samples');
-  return { sampleRate: format.sampleRate, duration: dataBytes / format.byteRate };
+  assert(data.length > 0 && data.length % 2 === 0, 'WAV must have complete nonempty PCM samples');
+  return { sampleRate: format.sampleRate, duration: data.length / format.byteRate };
 }
 function annotations(value, duration, label) {
   assert(Array.isArray(value) && value.length > 0, `${label} must be a nonempty array`);

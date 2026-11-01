@@ -6,7 +6,7 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createProviderGateway } from './providers.mjs';
-import { createScenario, makeWav, transcriptionDiff, browserModelFixture, BROWSER_MODEL_BASE_PATH, feedbackCategories, FIXED_TIME } from './scenarios.mjs';
+import { createScenario, makeWav, parseWav, transcriptionDiff, browserModelFixture, BROWSER_MODEL_BASE_PATH, feedbackCategories, FIXED_TIME } from './scenarios.mjs';
 import { loadSpeechFixtures } from '../fixture-data/speech-fixtures.mjs';
 import { enhancementFixtureResponse } from './enhancement-fixture.mjs';
 
@@ -474,8 +474,8 @@ export async function startScenarioServer(options = {}) {
       for (const track of body.tracks) {
         const audio = parsed.audioTracks.find((a) => a.fieldName === track.fieldName);
         if (!audio) throw new HttpError(400, `Missing audio field ${track.fieldName}`);
-        const header = Buffer.from(await audio.blob.slice(0, 44).arrayBuffer());
-        if (header.length < 44 || header.toString('ascii', 0, 4) !== 'RIFF' || header.toString('ascii', 8, 12) !== 'WAVE' || header.readUInt16LE(22) !== 1) throw new HttpError(400, `L0 track ${track.fieldName} must be mono WAV`);
+        const notMono = () => { throw new HttpError(400, `L0 track ${track.fieldName} must be mono WAV`); };
+        if (parseWav(Buffer.from(await audio.blob.arrayBuffer()), notMono).format.channels !== 1) notMono();
       }
       const requestId = req.headers['x-babel-request-id'] ?? `e2e-l0-${++sequence}`;
       const expectedGeneration = generation;

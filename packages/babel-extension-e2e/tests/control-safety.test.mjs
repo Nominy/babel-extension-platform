@@ -4,6 +4,7 @@ import test from 'node:test';
 import { startScenarioServer } from '../src/server.mjs';
 import { createHash } from 'node:crypto';
 import { makeWav, transcriptionDiff } from '../src/scenarios.mjs';
+import { wavInfo } from '../fixture-data/speech-fixtures.mjs';
 
 function rawRequest(baseURL, target, body, origin) {
   const url = new URL(baseURL);
@@ -231,4 +232,32 @@ test('cached L0 transcriptions never regress or forge queue state', async (t) =>
   assert.equal((await transcribe('forged', `Bearer ${'x'.repeat(32)}`)).status, 403);
   assert.equal(await queue('first'), 'completed');
   assert.equal(await queue('forged'), 404);
+});
+
+test('L0 accepts any mono WAV the speech fixtures accept, including chunks before fmt', async (t) => {
+  const server = await startScenarioServer();
+  t.after(() => server.close());
+  await rawRequest(server.url, '/__e2e__/control', { queue: { queuedMs: 1, runningMs: 1 } });
+  const audio = { duration: 1, sampleRate: 16000, voicedWindows: { 'speaker-1': [[0, 1]], 'speaker-2': [[0, 1]] } };
+  // A spec-valid RIFF: a JUNK chunk precedes fmt, so the channel count is not at byte 22.
+  const withLeadingChunk = (bytes) => {
+    const junk = Buffer.alloc(12);
+    junk.write('JUNK', 0); junk.writeUInt32LE(4, 4);
+    const wav = Buffer.concat([bytes.subarray(0, 12), junk, bytes.subarray(12)]);
+    wav.writeUInt32LE(wav.length - 8, 4);
+    return wav;
+  };
+  const transcribe = (wavs) => {
+    const form = new FormData();
+    form.append('payload', JSON.stringify({ taskId: 'junk-task', tracks: [1, 2].map(speaker => ({ lane: `speaker-${speaker}`, fieldName: `audio:${speaker}` })) }));
+    wavs.forEach((bytes, index) => form.append(`audio:${index + 1}`, new Blob([bytes], { type: 'audio/wav' }), `${index + 1}.wav`));
+    return fetch(`${server.url}/v1/transcribe`, { method: 'POST', body: form,
+      headers: { Authorization: `Bearer ${'j'.repeat(32)}`, 'X-Babel-Local-Engine': '1', 'X-Babel-Request-Id': 'junk' } });
+  };
+  const mono = [1, 2].map(speaker => withLeadingChunk(makeWav(speaker, audio)));
+  assert.equal(wavInfo(mono[0]).sampleRate, audio.sampleRate);
+  assert.equal((await transcribe(mono)).status, 200);
+  const stereo = mono.map(bytes => Buffer.from(bytes));
+  for (const bytes of stereo) bytes.writeUInt16LE(2, 12 + 12 + 8 + 2);
+  assert.equal((await transcribe(stereo)).status, 400);
 });

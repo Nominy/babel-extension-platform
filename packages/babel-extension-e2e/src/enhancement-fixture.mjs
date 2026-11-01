@@ -1,37 +1,18 @@
 import { createHash } from 'node:crypto';
-import { silentPcm16Wav } from './scenarios.mjs';
+import { parseWav, silentPcm16Wav } from './scenarios.mjs';
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
 
 function halveAmplitude(bytes, track) {
-  if (bytes.length < 44 || bytes.toString('ascii', 0, 4) !== 'RIFF' || bytes.toString('ascii', 8, 12) !== 'WAVE'
-    || bytes.readUInt32LE(4) !== bytes.length - 8) fail('Invalid enhancement fixture RIFF');
-  let format, data;
-  for (let offset = 12; offset < bytes.length;) {
-    if (offset + 8 > bytes.length) fail('Truncated enhancement WAV chunk');
-    const kind = bytes.toString('ascii', offset, offset + 4), size = bytes.readUInt32LE(offset + 4);
-    const end = offset + 8 + size;
-    if (end > bytes.length) fail('Truncated enhancement WAV data');
-    if (kind === 'fmt ') {
-      if (format || size < 16) fail('Invalid enhancement WAV format count');
-      format = { code: bytes.readUInt16LE(offset + 8), channels: bytes.readUInt16LE(offset + 10),
-        rate: bytes.readUInt32LE(offset + 12), byteRate: bytes.readUInt32LE(offset + 16),
-        align: bytes.readUInt16LE(offset + 20), bits: bytes.readUInt16LE(offset + 22) };
-    } else if (kind === 'data') {
-      if (data) fail('Ambiguous enhancement WAV data');
-      data = bytes.subarray(offset + 8, end);
-    }
-    offset = end + (size & 1);
-    if (offset > bytes.length) fail('Truncated enhancement WAV padding');
-  }
-  if (!format || !data || format.channels !== 1 || format.rate !== track.sampleRate
-    || !((format.code === 1 && format.bits === 16) || (format.code === 3 && format.bits === 32))
-    || format.align !== format.bits / 8 || format.byteRate !== format.rate * format.align
-    || data.length !== track.frameCount * format.align) fail('Enhancement fixture source clock mismatch');
+  const { format, data } = parseWav(bytes, message => fail(`Invalid enhancement fixture WAV: ${message}`));
+  if (format.channels !== 1 || format.sampleRate !== track.sampleRate
+    || !((format.encoding === 1 && format.bits === 16) || (format.encoding === 3 && format.bits === 32))
+    || format.blockAlign !== format.bits / 8 || format.byteRate !== format.sampleRate * format.blockAlign
+    || data.length !== track.frameCount * format.blockAlign) fail('Enhancement fixture source clock mismatch');
   const output = silentPcm16Wav(track.sampleRate, track.frameCount);
   for (let frame = 0; frame < track.frameCount; frame++) {
-    const sample = format.code === 1 ? data.readInt16LE(frame * 2) / 32768 : data.readFloatLE(frame * 4);
+    const sample = format.encoding === 1 ? data.readInt16LE(frame * 2) / 32768 : data.readFloatLE(frame * 4);
     if (!Number.isFinite(sample)) fail('Nonfinite enhancement fixture PCM');
     output.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample * 16384))), 44 + frame * 2);
   }
