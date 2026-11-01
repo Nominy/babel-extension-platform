@@ -1,4 +1,5 @@
 import { test, expect } from '../../src/test.mjs';
+import { E2E_LOCAL_ASR } from '../../src/providers.mjs';
 import { ready, SAVE } from './native-helpers.mjs';
 
 const LABEL = 'transcriptions.submitTranscriptionErrorLabel';
@@ -12,8 +13,42 @@ const human = [...prefix, 'недовольный', ...suffix].join(' ');
 const machine = [...prefix, 'недовольны', ...suffix].join(' ');
 const speech = ['что', 'этот', 'актёр', 'всегда', 'был', 'недовольный', 'из-за', 'своих', 'проблем', 'но', 'при'];
 const words = speech.map((word, index) => ({ word, start: 0.3 + index * 0.55, end: 0.7 + index * 0.55 }));
+const MODEL_STATUS = '[data-role="local-model-status"]';
 
 test.use({ extensions: ['helper', 'gold'], scenario: 'empty' });
+
+// Gold aligns error tasks with local GigaAM only (Gold df437c3: no cloud transcription fallback),
+// which requires the verified bundle to have passed its Options audio test. The placeholder ASR then
+// answers each alignment call with the next scripted word list (clip-relative seconds), as a provider mock would.
+async function installTestedLocalAsr(babel, page, responses) {
+  await babel.setExtensionSettings('gold', { mode: 'advanced', localModelsEnabled: false });
+  const options = await babel.options('gold');
+  await options.locator('[data-role="local-model-download"]').click();
+  await expect(options.locator(MODEL_STATUS)).toContainText('Installation complete and verified', { timeout: 120_000 });
+  await options.locator('[data-role="local-model-supplied-test"]').click();
+  await expect(options.locator(MODEL_STATUS)).toContainText('Test succeeded', { timeout: 120_000 });
+  await options.evaluate(async ({ names, responses }) => {
+    const cache = await caches.open(names.cache);
+    await cache.put(names.script, new Response(JSON.stringify(responses.map(words =>
+      words.map(({ word, start, end }) => ({ text: word, startSeconds: start, endSeconds: end }))))));
+    await cache.delete(names.log);
+  }, { names: E2E_LOCAL_ASR, responses });
+  await options.close();
+  await page.bringToFront();
+}
+
+async function localAsrCalls(babel, page) {
+  const options = await babel.options('gold');
+  try {
+    return await options.evaluate(async (names) => {
+      const log = await (await caches.open(names.cache)).match(names.log);
+      return log ? log.json() : [];
+    }, E2E_LOCAL_ASR);
+  } finally {
+    await options.close();
+    await page.bringToFront();
+  }
+}
 
 async function settledPhase(page, phase) {
   await expect.poll(() => page.evaluate(() => JSON.parse(document.documentElement.getAttribute('data-babel-error-task-state') || 'null')?.phase)).toBe(phase);
@@ -54,20 +89,10 @@ function decisions(body) {
 }
 
 test('error-task Gold Draft crops, solos, aligns real word boundaries and fills choices without notes or stale overwrites', async ({ page, context, babel }, testInfo) => {
-  const requests = { align: [], draft: [] };
+  const requests = { draft: [], unexpected: [] };
   let holdDraft = null;
   await context.route('https://openrouter.ai/**', async route => {
     const request = route.request(), url = request.url();
-    if (url.endsWith('/api/v1/audio/transcriptions')) {
-      const headers = await request.allHeaders();
-      const form = await new Request(url, { method: 'POST', headers: { 'content-type': headers['content-type'] }, body: request.postDataBuffer() }).formData();
-      expect(form.get('model')).toBe('microsoft/mai-transcribe-2');
-      expect(form.get('language')).toBe('ru');
-      const audio = Buffer.from(await form.get('file').arrayBuffer());
-      requests.align.push({ duration: wavDuration(audio.toString('base64')) });
-      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ text: speech.join(' '), words }) });
-      return;
-    }
     if (url.endsWith('/api/alpha/decisions')) {
       const body = request.postDataJSON();
       requests.draft.push(body);
@@ -76,13 +101,16 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify(decisions(body)) });
       return;
     }
-    throw new Error(`Unexpected provider endpoint: ${new URL(url).pathname}`);
+    requests.unexpected.push(new URL(url).pathname);
+    await route.abort();
   });
+  await installTestedLocalAsr(babel, page, [words, words]);
   await babel.setExtensionSettings('gold', { mode: 'simple', openRouterApiKey: 'e2e-placeholder-not-a-secret' });
   try {
     await loadError(page, babel, 'error-one');
-    expect(requests.align).toHaveLength(1);
-    expect(requests.align[0].duration).toBeLessThanOrEqual(10);
+    const firstAlign = await localAsrCalls(babel, page);
+    expect(firstAlign).toHaveLength(1);
+    expect(firstAlign[0].durationSeconds).toBeLessThanOrEqual(10);
     const excerpts = await page.locator('[data-annotation-id="row-1"] dd').allTextContents();
     expect(excerpts).toHaveLength(2);
     expect(excerpts.map(excerpt => excerpt.replaceAll('…', '').trim())).toEqual([
@@ -128,7 +156,7 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     expect(promptContext.selectedComparison.machine).toBe('недовольны');
     expect(promptContext.asrTranscript).toBe('этот актёр всегда был недовольный из-за своих проблем но');
     const clip = body.state.find(part => part?.type === 'input_audio');
-    expect(wavDuration(clip.input_audio.data)).toBeLessThanOrEqual(requests.align[0].duration);
+    expect(wavDuration(clip.input_audio.data)).toBeLessThanOrEqual(firstAlign[0].durationSeconds);
     expect(wavDuration(clip.input_audio.data)).toBeLessThanOrEqual(10);
     expect(wavDuration(clip.input_audio.data)).toBeCloseTo(alignment.contextEndSeconds - alignment.contextStartSeconds, 3);
     const stateBeforeSubmit = await babel.state();
@@ -162,8 +190,9 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     await ready(page);
     await expect(page.getByRole('button', { name: 'Gold Draft', exact: true })).toBeVisible();
     await expect(page.locator('[data-babel-error-focus]')).toHaveCount(0);
-    expect(requests.align).toHaveLength(2);
+    expect(await localAsrCalls(babel, page)).toHaveLength(2);
     expect(requests.draft).toHaveLength(2);
+    expect(requests.unexpected).toEqual([]);
   } finally { holdDraft?.resolve(); }
 });
 
@@ -171,7 +200,7 @@ test('error-task deletion shares three-word-padded text, model audio, playback a
   const h = 'до старта я не буду меняться и подстраиваться и потом продолжу обсуждение сегодня';
   const at = h.indexOf(' и подстраиваться') + 1;
   const m = h.slice(0, at) + h.slice(at + 2);
-  const requests = { align: [], draft: [] };
+  const requests = { draft: [], unexpected: [] };
   const before = ['до', 'старта', 'я', 'не', 'буду'].map((word, index) =>
     ({ word, start: 0.1 + index * 0.35, end: 0.3 + index * 0.35 }));
   const containing = [
@@ -181,29 +210,23 @@ test('error-task deletion shares three-word-padded text, model audio, playback a
   ];
   await context.route('https://openrouter.ai/**', async route => {
     const request = route.request(), url = request.url();
-    if (url.endsWith('/api/v1/audio/transcriptions')) {
-      const headers = await request.allHeaders();
-      const form = await new Request(url, { method: 'POST', headers: { 'content-type': headers['content-type'] }, body: request.postDataBuffer() }).formData();
-      const audio = Buffer.from(await form.get('file').arrayBuffer());
-      requests.align.push({ duration: wavDuration(audio.toString('base64')) });
-      const responseWords = requests.align.length === 1 ? before : containing;
-      await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ text: responseWords.map(word => word.word).join(' '), words: responseWords }) });
-      return;
-    }
     if (url.endsWith('/api/alpha/decisions')) {
       const body = request.postDataJSON(); requests.draft.push(body);
       const result = decisions(body); result.answers.primaryCategory.choice = 'word_added_or_dropped';
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify(result) });
       return;
     }
-    throw new Error(`Unexpected provider endpoint: ${new URL(url).pathname}`);
+    requests.unexpected.push(new URL(url).pathname);
+    await route.abort();
   });
+  await installTestedLocalAsr(babel, page, [before, containing]);
   await babel.setExtensionSettings('gold', { mode: 'simple', openRouterApiKey: 'e2e-placeholder-not-a-secret' });
   await loadError(page, babel, 'minimal-deletion', { diffType: 'deletion',
     humanNormalizedText: h, humanNormalizedSpanStart: at, humanNormalizedSpanEnd: at + 1,
     machineNormalizedText: m, machineNormalizedSpanStart: at, machineNormalizedSpanEnd: at });
-  expect(requests.align).toHaveLength(2);
-  for (const request of requests.align) expect(request.duration).toBeLessThanOrEqual(10);
+  const align = await localAsrCalls(babel, page);
+  expect(align).toHaveLength(2);
+  for (const call of align) expect(call.durationSeconds).toBeLessThanOrEqual(10);
   const alignment = await page.evaluate(() => JSON.parse(document.documentElement.getAttribute('data-babel-error-task-state')).alignment);
   expect(alignment.contextEndSeconds - alignment.contextStartSeconds).toBeCloseTo(2.4, 5);
   expect(alignment.asrText).toBe('буду меняться подстраиваться и потом');
@@ -241,7 +264,8 @@ test('error-task deletion shares three-word-padded text, model audio, playback a
   expect(prompt.asrTranscript).toBe('буду меняться подстраиваться и потом');
   const audio = body.state.find(part => part?.type === 'input_audio');
   expect(wavDuration(audio.input_audio.data)).toBeCloseTo(alignment.contextEndSeconds - alignment.contextStartSeconds, 3);
-  expect(requests.align).toHaveLength(2);
+  expect(await localAsrCalls(babel, page)).toHaveLength(2);
+  expect(requests.unexpected).toEqual([]);
   expect((await babel.state()).calls.filter(call => call.procedure === LABEL || call.procedure === SAVE)).toHaveLength(0);
   expect(await page.evaluate(() => window.__BABEL_E2E__.snapshot().annotations[0].content)).toBe(h);
   await page.screenshot({ path: testInfo.outputPath('padded-deletion-window.png'), fullPage: true });

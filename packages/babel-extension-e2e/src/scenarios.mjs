@@ -264,13 +264,15 @@ export function transcriptionDiff(reference, current) {
       avgShiftMs: timestampDetails.length ? timestampDetails.reduce((sum, detail) => sum + detail.avgShiftMs, 0) / timestampDetails.length : null } } };
 }
 
+/** Release pins fix every graph byte, so the hash-valid failing bundle is marked in its unpinned base-file provenance. */
+export const E2E_INFERENCE_ERROR_MARKER = 'e2e-model-inference-error';
+
 export function browserModelFixture(inferenceError = false) {
   // Every released graph and pinned resource, so the fixture tracks the current release's file set.
   const paths = [...Object.keys(modelRelease.graphs), ...Object.keys(modelRelease.resources)];
   const files = new Map(paths.map((path) => [path, Buffer.from(path.endsWith('.json')
     ? JSON.stringify({ e2eFixture: true, notAnInferenceModel: true, path })
     : `E2E transport fixture only; not an inference model: ${path}\n`)]));
-  if (inferenceError) files.set('asr/v3_ctc.onnx', Buffer.from('e2e-model-inference-error: explicit deterministic heavyweight boundary failure'));
   const records = [...files].map(([path, data]) => ({ path, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') }));
   // Manifest validation, byte hashing, staged cache installation and invalidation
   // remain real. These marked values are test inputs, not numerical model evidence.
@@ -286,7 +288,8 @@ export function browserModelFixture(inferenceError = false) {
     source: {
       asrCheckpointSha256: '02cea9973d0e839f6a3eeca101b83a93f93a066c2da2e3ebfa176d57e61d84d3',
       cDenoiseCheckpointSha256: '0a01c3535fb66627b13f266bc59ab7b95c2aa85f7413a051d1e17294515ded5a',
-      baseModelFiles: { 'e2e-placeholder': createHash('sha256').update('not a model').digest('hex') },
+      baseModelFiles: { 'e2e-placeholder': createHash('sha256').update('not a model').digest('hex'),
+        ...(inferenceError ? { [E2E_INFERENCE_ERROR_MARKER]: createHash('sha256').update('explicit deterministic heavyweight boundary failure').digest('hex') } : {}) },
       ensemble: modelRelease.ensemble,
     },
     validation: { numericExport: { e2eFixture: true, pass: true,

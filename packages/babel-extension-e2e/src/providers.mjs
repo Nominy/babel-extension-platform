@@ -1,7 +1,17 @@
 import { createHash } from 'node:crypto';
-import { feedbackCategories } from './scenarios.mjs';
+import { E2E_INFERENCE_ERROR_MARKER, feedbackCategories } from './scenarios.mjs';
 
 export const PLACEHOLDER_MODEL = 'e2e-placeholder-v1';
+/**
+ * Spec-scripted placeholder GigaAM output, the local analogue of a mocked provider response.
+ * A spec writes `script` (an array of per-chunk word arrays, consumed in order) into this Cache
+ * Storage of Gold's origin; each scripted chunk appends `{ durationSeconds }` to `log`. No network.
+ */
+export const E2E_LOCAL_ASR = Object.freeze({
+  cache: 'babel-e2e-local-asr-script',
+  script: 'https://e2e-local-asr.invalid/script',
+  log: 'https://e2e-local-asr.invalid/calls'
+});
 const OPENROUTER = 'https://openrouter.ai/api/v1';
 const MAX_OUTPUT_BYTES = 1_048_576;
 const MAX_TOKENS = 4096;
@@ -260,7 +270,7 @@ export function browserInferencePlaceholderSource(source, ts) {
     const node = declarations[0];
     replacements.set(node.getStart(file), { end: node.end, replacement });
   };
-  replaceFunction('recognizeAndLabelAudio', `async function recognizeAndLabelAudio(audio: PreparedLocalAudio): Promise<SampleRecognition & { labelIds: Uint8Array; ranges: ReturnType<typeof buildActivityRows> }> {
+  replaceFunction('recognizeAndLabelAudio', `async function recognizeAndLabelAudio(audio: PreparedLocalAudio, _onProgress?: (progress: LocalInferenceProgress) => void): Promise<SampleRecognition & { labelIds: Uint8Array; ranges: ActivityWordRange[]; stitchAudio?: CDenoiseAudio }> {
   const recognized = await recognizeActivitySegments(audio.raw, segmentSamplesByActivity(audio.activity));
   await cachedArrayBuffer(PUNCTUATION_CONTEXT_PATH);
   await cachedArrayBuffer(PUNCTUATION_DENOISE_PATH);
@@ -268,12 +278,51 @@ export function browserInferencePlaceholderSource(source, ts) {
   for (const range of recognized.ranges) if (range.wordEnd > range.wordStart) labelIds[range.wordEnd - 1] = 2;
   return { ...recognized, labelIds };
 }`);
+  // The released ensemble config, rendering resources and offline morphology are model artifacts too;
+  // the fixture bundle carries hash-verified transport bytes only. Read them through the verified cache,
+  // then render with absent decisions and an empty dictionary, never claiming ensemble model output.
+  replaceFunction('getEnsembleResources', `async function getEnsembleResources(): Promise<EnsembleResources> {
+  if (!ensembleResourcesPromise) ensembleResourcesPromise = (async () => {
+    for (const path of [ENSEMBLE_CONFIG_PATH, 'ensemble/resources.json', 'ensemble/lexical.json']) await cachedArrayBuffer(path);
+    const text = { schema: 'babel-local-ensemble-resources-v1', numeralValues: {}, casefold: {},
+      morphology: { lookup: () => ({ lemma: '', dateWord: false, yoForms: [] }) } } as unknown as EnsembleTextResources;
+    return { config: { e2eFixture: true } as unknown as EnsembleRuntimeConfig, policy: { mode: 'model', number: 0.5, accept: 0.5 }, text, lexical: null };
+  })().catch(error => { ensembleResourcesPromise = null; throw error; });
+  return ensembleResourcesPromise;
+}`);
+  replaceFunction('completeEnsemble', `async function completeEnsemble(_taskId: string, recognized: RecognizedEnsembleLane[], _callbacks?: L0TimingRequestCallbacks): Promise<void> {
+  const runtimeBuildSha256 = getLocalOrtRuntimeBuildSha256(), bundleIdentity = currentBundleIdentity;
+  if (!runtimeBuildSha256 || !bundleIdentity) throw new Error('The executing ORT backend/bundle identity is unavailable; ensemble decisions cannot be recorded as current.');
+  for (const path of ENSEMBLE_MODEL_PATHS) await cachedArrayBuffer(path);
+  const resources = await getEnsembleResources();
+  for (const { track, cached, original } of recognized) {
+    const lane = prepareEnsembleLane(track.segments.map((segment, index) => ({ id: segment.id, lane: track.lane,
+      startSeconds: segment.startSeconds, endSeconds: segment.endSeconds,
+      text: renderCachedRange(cached, cached.ranges[index].wordStart, cached.ranges[index].wordEnd) })), resources.text);
+    const encoded = encodeEnsembleAnswers({ punct: cached.tokens.map(() => []), number: lane.numbers.map(() => NaN), aux: new Array(cached.tokens.length) });
+    const answers = decodeEnsembleAnswers(encoded, cached.tokens.length);
+    const rows = renderEnsembleLane(lane, answers, [], resources.text, resources.lexical, resources.policy);
+    if (rows.length !== track.segments.length || rows.some((row, at) => row.id !== track.segments[at].id || !row.text.trim())) {
+      throw new Error('[E2E placeholder] Ensemble rendering changed immutable row ownership or produced an empty row.');
+    }
+    const snapshot: NonNullable<L0TimingTrack['ensemble']> = {
+      releaseId: INFERENCE_RELEASE.id, bundleIdentity, runtimeBuildSha256,
+      originalSha256: original.sha256, originalSampleRate: original.sampleRate, originalSampleCount: original.samples.length,
+      sourceRows: lane.rows, answers: encoded, eventTexts: [], rows
+    };
+    track.ensemble = snapshot;
+    cached.ensemble = { snapshot, signature: JSON.stringify(snapshot), answers, prepared: lane };
+  }
+}`);
   replaceFunction('recognizeSampleChunk', `async function recognizeSampleChunk(samples: Float32Array): Promise<SampleRecognition> {
-  const fixture = await cachedArrayBuffer(ASR_MODEL_PATH);
-  if (new TextDecoder().decode(new Uint8Array(fixture, 0, Math.min(64, fixture.byteLength))).startsWith('e2e-model-inference-error')) {
+  await cachedArrayBuffer(ASR_MODEL_PATH);
+  const descriptor = await getCachedBundleDescriptor(LOCAL_MODEL_BASE_URL);
+  if ((descriptor?.source as { baseModelFiles?: Record<string, string> } | undefined)?.baseModelFiles?.[${JSON.stringify(E2E_INFERENCE_ERROR_MARKER)}]) {
     throw new Error('[E2E placeholder] Controlled model inference failure.');
   }
   const durationSeconds = samples.length / SAMPLE_RATE;
+  const scripted = await e2eScriptedChunkWords(durationSeconds);
+  if (scripted) return { durationSeconds, tokens: scripted };
   const segments = segmentSamplesByActivity(samples);
   const tokens = segments.flatMap(segment => {
     const words = ['тестовая', 'запись', 'e2e'];
@@ -282,21 +331,38 @@ export function browserInferencePlaceholderSource(source, ts) {
     return words.map((text, index) => ({ text, startSeconds: start + step * index, endSeconds: start + step * (index + 1) }));
   });
   return { durationSeconds, tokens };
+}
+
+async function e2eScriptedChunkWords(durationSeconds: number): Promise<SampleRecognition['tokens'] | null> {
+  const cache = await caches.open(${JSON.stringify(E2E_LOCAL_ASR.cache)});
+  const script = await cache.match(${JSON.stringify(E2E_LOCAL_ASR.script)});
+  if (!script) return null;
+  const queue = await script.json() as SampleRecognition['tokens'][];
+  const log = await cache.match(${JSON.stringify(E2E_LOCAL_ASR.log)});
+  const calls = log ? await log.json() as Array<{ durationSeconds: number }> : [];
+  await cache.put(${JSON.stringify(E2E_LOCAL_ASR.log)}, new Response(JSON.stringify([...calls, { durationSeconds }])));
+  const words = queue.shift();
+  await cache.put(${JSON.stringify(E2E_LOCAL_ASR.script)}, new Response(JSON.stringify(queue)));
+  if (!words) throw new Error('[E2E placeholder] The scripted local ASR responses are exhausted.');
+  return words;
 }`);
   // This is a marked test-boundary response, not evidence of GPU execution.
   // Only disposable placeholder builds install it; real-model runs use the
   // unmodified runtime's hardware/dispatch attestation and release hashes.
   replaceFunction('executionDiagnostic', `function executionDiagnostic(): LocalExecutionDiagnostic {
   if (!currentBundleIdentity) throw new Error('[E2E placeholder] Missing verified fixture identity.');
+  const runtimeBuildSha256 = getLocalOrtRuntimeBuildSha256();
+  if (!runtimeBuildSha256) throw new Error('The executing ORT backend build identity is unavailable. Rebuild the guarded runtime.');
   const diagnostic = {
     e2eFixture: true, notGpuExecution: true,
-    provider: 'webgpu', shaderF16: true, denoiseSteps: 4, neuralCpuFallback: false,
+    provider: 'webgpu', shaderF16: true, denoiseSteps: 4, observedNeuralCpuFallback: false,
     asrCheckpointSha256: ASR_SOURCE_SHA, cDenoiseCheckpointSha256: C_DENOISE_SOURCE_SHA,
-    bundleIdentity: currentBundleIdentity,
+    bundleIdentity: currentBundleIdentity, runtimeBuildSha256, stageTimingsMs: stageProfile?.finish() ?? {},
     adapter: { vendor: '[E2E placeholder]', architecture: 'test-only', device: 'no GPU execution',
       description: 'Synthetic inference boundary; not hardware evidence', isFallbackAdapter: false,
       shaderF16: true, maxBufferSize: 0, maxStorageBufferBindingSize: 0 },
     placementAudit: { method: 'sha256-bound-source-nodes-and-webgpu-dispatch-profile',
+      auditScope: 'first-run-per-session', subsequentRuns: 'not-profiled',
       graphOptimizations: 'disabled', hostMetadataAllowed: true, cpuAttemptsPrevented: false,
       graphs: Object.entries(INFERENCE_RELEASE.graphs).map(([path, sha256]) => ({
         path, sha256, e2eFixture: true, requiredGpuNodes: 1, verifiedGpuNodes: 1,
@@ -306,7 +372,8 @@ export function browserInferencePlaceholderSource(source, ts) {
   return diagnostic as unknown as LocalExecutionDiagnostic;
 }`);
   replaceFunction('modelsSummary', `function modelsSummary(): Record<string, unknown> {
-  return { asr: { name: '${PLACEHOLDER_MODEL}' }, l2: { name: '${PLACEHOLDER_MODEL}' } };
+  return { release: INFERENCE_RELEASE.id, asr: { name: '${PLACEHOLDER_MODEL}' }, l2: { name: '${PLACEHOLDER_MODEL}' },
+    ensemble: { name: '${PLACEHOLDER_MODEL}', llm: false }, execution: executionDiagnostic() };
 }`);
   let output = source;
   for (const [start, { end, replacement }] of [...replacements].sort(([left], [right]) => right - left)) {
