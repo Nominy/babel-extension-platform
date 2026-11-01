@@ -340,7 +340,7 @@ async function assertNanoAvailable(options, directory) {
   const url = `http://127.0.0.1:${origin.address().port}`;
   const fence = await startNetworkFence({ allowedOrigins: [url] });
   const profile = await mkdtemp(path.join(directory, 'nano-preflight-'));
-  let browser, availabilityTimer;
+  let browser;
   try {
     const { chromium } = await import('@playwright/test');
     browser = await chromium.launchPersistentContext(profile, {
@@ -350,21 +350,31 @@ async function assertNanoAvailable(options, directory) {
     await assertIsolatedMutedBrowser(browser, profile);
     const page = await browser.newPage();
     await page.goto(url);
-    const available = await Promise.race([
-      page.evaluate(async sessionOptions => typeof globalThis.LanguageModel?.availability === 'function' ? await globalThis.LanguageModel.availability(sessionOptions) : 'unavailable', sessionOptions),
-      new Promise((_, reject) => {
-        availabilityTimer = setTimeout(() => reject(new Error('--nano=real capability query did not complete. An already provisioned audio/text model is required; no download or placeholder fallback was attempted.')), 15_000);
-      }),
-    ]);
+    const available = await withDeadline(
+      () => page.evaluate(async sessionOptions => typeof globalThis.LanguageModel?.availability === 'function' ? await globalThis.LanguageModel.availability(sessionOptions) : 'unavailable', sessionOptions),
+      15_000, '--nano=real capability query did not complete. An already provisioned audio/text model is required; no download or placeholder fallback was attempted.');
     if (available !== 'available') throw new Error(`--nano=real requires the production Helper audio/text JSON-review LanguageModel capability (reported ${available}). No download or placeholder fallback is allowed.`);
     return available;
   } finally {
-    clearTimeout(availabilityTimer);
     await browser?.close();
     await fence.close();
     await new Promise(resolve => origin.close(resolve));
   }
 }
+
+/** Settles like `operation()`, or rejects with `message` once `milliseconds` pass first. */
+export async function withDeadline(operation, milliseconds, message) {
+  let timer;
+  try {
+    return await Promise.race([
+      Promise.resolve().then(operation),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), milliseconds); }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
+/** Scenario mutations stay Node-only: neither the fence nor browser routes forward them. */
+export const NODE_ONLY_PATHS = Object.freeze(['/__e2e__/control', '/__e2e__/reset']);
 
 // Browser-context routing is not the security boundary: this proxy also catches
 // background, service-worker, offscreen, websocket and Chromium-owned requests.
@@ -385,7 +395,7 @@ export async function startNetworkFence({ allowedOrigins, events = [] }) {
   const server = createHttpServer((request, response) => {
     let url;
     try { url = new URL(request.url); } catch { response.writeHead(400).end('E2E proxy requires an absolute URL'); return; }
-    if (!allowed.has(url.origin) || url.protocol !== 'http:' || ['/__e2e__/control', '/__e2e__/reset'].includes(url.pathname)) {
+    if (!allowed.has(url.origin) || url.protocol !== 'http:' || NODE_ONLY_PATHS.includes(url.pathname)) {
       deny(url.origin + url.pathname, request.method);
       response.writeHead(403, { 'content-type': 'text/plain' }).end('Babel E2E network fence: external requests are denied');
       return;

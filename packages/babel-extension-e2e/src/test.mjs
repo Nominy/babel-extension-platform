@@ -1,7 +1,8 @@
 import { test as base, expect, chromium } from '@playwright/test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { assertIsolatedMutedBrowser, cancelNativeExtensionPermission, startNetworkFence } from './runner.mjs';
+import { NODE_ONLY_PATHS, assertIsolatedMutedBrowser, cancelNativeExtensionPermission, startNetworkFence, withDeadline } from './runner.mjs';
+import { PLACEHOLDER_MODEL, browserModelInitScript } from './providers.mjs';
 import { BROWSER_MODEL_BASE_PATH } from './scenarios.mjs';
 
 const storageKeys = { helper: 'settings', gold: 'babel_gold_drafting_settings', review: 'babel.review.settings.v1' };
@@ -25,18 +26,6 @@ async function attachArtifact(testInfo, filename, content, contentType) {
   const artifact = testInfo.outputPath(filename);
   await writeFile(artifact, content);
   await testInfo.attach(filename, { path: artifact, contentType });
-}
-
-async function withTeardownDeadline(label, operation) {
-  let timer;
-  try {
-    return await Promise.race([
-      Promise.resolve().then(operation),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Teardown ${label} exceeded its independent 5000ms diagnostic deadline`)), 5000);
-      })
-    ]);
-  } finally { clearTimeout(timer); }
 }
 
 function selectedExtensions(run, names, reviewFlavor) {
@@ -104,7 +93,7 @@ async function installNetworkRoutes(context, run, events) {
   await context.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
-    if (['/__e2e__/control', '/__e2e__/reset'].includes(url.pathname)) {
+    if (NODE_ONLY_PATHS.includes(url.pathname)) {
       events.push({ type: 'network-denied', method: request.method(), url: url.origin + url.pathname, reason: 'node-only-scenario-control' });
       await route.abort('blockedbyclient'); return;
     }
@@ -182,10 +171,7 @@ export const test = base.extend({
       });
       context.on('requestfailed', request => _diagnostics.push({ type: 'request-failed', url: new URL(request.url()).origin + new URL(request.url()).pathname, error: request.failure()?.errorText }));
       await installNetworkRoutes(context, _run, _diagnostics);
-      if (_run.nano === 'placeholder') {
-        const { browserModelInitScript } = await import('./providers.mjs');
-        await context.addInitScript(browserModelInitScript);
-      }
+      if (_run.nano === 'placeholder') await context.addInitScript(browserModelInitScript);
       stopObserving = await observeExtensionErrors(context, _diagnostics);
       startupPhase = 'extension-registration';
       if (_artifacts.gold) {
@@ -203,7 +189,7 @@ export const test = base.extend({
           // Keep automatic paired switching enabled, but use the marked HTTP
           // inference boundary unless a case explicitly selects real local GPU.
           audioEnhancementBackend: 'swarm',
-          openRouterApiKey: 'e2e-placeholder-not-a-secret', model: _run.openrouterModel ?? 'e2e-placeholder-v1'
+          openRouterApiKey: 'e2e-placeholder-not-a-secret', model: _run.openrouterModel ?? PLACEHOLDER_MODEL
         } : name === 'review' ? { backendBaseUrl: _run.apiURL, backendBaseUrlFallbacks: [] }
           // Unrelated journeys drive the editor directly; startup-check specs enable the default gate explicitly.
           : name === 'helper' ? { startupCheck: { enabled: false } } : {};
@@ -227,7 +213,7 @@ export const test = base.extend({
       const failed = Boolean(setupFailure) || testInfo.status !== testInfo.expectedStatus || uncaught.length > 0;
       const teardownErrors = [];
       const capture = async (label, operation) => {
-        try { return { ok: true, value: await withTeardownDeadline(label, operation) }; } catch (error) {
+        try { return { ok: true, value: await withDeadline(operation, 5000, `Teardown ${label} exceeded its independent 5000ms diagnostic deadline`) }; } catch (error) {
           teardownErrors.push({ type: 'teardown-error', operation: label, message: error.message, stack: error.stack });
           return { ok: false };
         }
