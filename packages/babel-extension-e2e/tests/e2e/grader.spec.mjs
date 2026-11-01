@@ -38,7 +38,7 @@ test.describe('Review Grader addon', () => {
     await page.getByRole('button', { name: 'Feedback', exact: true }).click();
     await page.getByRole('button', { name: 'Grade review', exact: true }).click();
     await dialog.getByRole('button', { name: 'Apply grades', exact: true }).click();
-    await expect(dialog).toContainText('The transcript changed since grading.');
+    await expect(dialog).toContainText('The transcript changed. Generate grades again.');
     await expect(dialog.getByRole('button', { name: 'Apply grades', exact: true })).toBeDisabled();
     for (const prefix of prefixes) await expect(page.locator(`[id="${prefix}-1"]`)).toHaveAttribute('aria-checked', 'true');
   });
@@ -55,7 +55,7 @@ test.describe('Review Grader addon', () => {
     await page.getByRole('button', { name: 'Grade review', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Babel Review Grader', exact: true });
     await dialog.getByRole('button', { name: 'Generate grades', exact: true }).click();
-    await expect(dialog).toContainText('does not support Review Grader yet');
+    await expect(dialog).toContainText('The server doesn\'t support Review Grader yet.');
     await expect(dialog.getByRole('button', { name: 'Apply grades', exact: true })).toBeDisabled();
   });
   test('generates, previews, and applies grades while preserving notes', async ({ page, babel }) => {
@@ -97,7 +97,7 @@ test.describe('Review Grader dependency', () => {
     await page.getByRole('button', { name: 'Grade review', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Babel Review Grader', exact: true });
     await dialog.getByRole('button', { name: 'Generate grades', exact: true }).click();
-    await expect(dialog).toContainText('Install or reload the updated Babel Review Helper');
+    await expect(dialog).toContainText('Install or reload Babel Review Helper, then refresh this page.');
     await expect(dialog.getByRole('button', { name: 'Apply grades', exact: true })).toBeDisabled();
   });
 });
