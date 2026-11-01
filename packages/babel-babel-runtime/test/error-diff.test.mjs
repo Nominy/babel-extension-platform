@@ -380,6 +380,19 @@ test('real clip-edge word boundaries remain valid and text windows cannot escape
   assert.throws(() => cropAlignedErrorDiffContext(diff, { ...result, textWindow: { ...result.textWindow, machineEnd: 99 } }), /original highlight/);
 });
 
+test('a word ending exactly at an absolute clip end survives float subtraction, clamped to the clip', () => {
+  const diff = makeDiff('target', 'target');
+  const absolute = { startSeconds: 20.1, endSeconds: 20.2 };
+  assert.ok(absolute.endSeconds - absolute.startSeconds < 0.1, 'the subtraction under-represents the clip');
+  const result = alignErrorDiffContext(diff, [{ text: 'target', startSeconds: 0, endSeconds: 0.1 }], absolute);
+  assert.equal(result.diffEndSeconds, absolute.endSeconds);
+  assert.equal(result.contextEndSeconds, absolute.endSeconds);
+  assert.equal(validErrorDiffAlignment(result), true);
+  // One 8 kHz sample of capture rounding is the whole tolerance, as in the segment fallback.
+  assert.throws(() => alignErrorDiffContext(diff, [{ text: 'target', startSeconds: 0, endSeconds: 0.1002 }], absolute),
+    /Invalid ASR word timestamps/);
+});
+
 test('missing, synthetic, out-of-range, reversed and unordered timestamps are rejected', () => {
   const diff = makeDiff('target', 'target');
   assert.throws(() => alignErrorDiffContext(diff, [], clip), /actual ASR words/);

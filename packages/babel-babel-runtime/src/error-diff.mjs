@@ -1,4 +1,7 @@
 const SIDES = ['human', 'machine'];
+// Absolute clip bounds lose float precision on subtraction, and captures round
+// to samples: one 8 kHz sample is the clock tolerance for clip-relative times.
+const SAMPLE_TOLERANCE = 1 / 8000 + 1e-9;
 
 function readSide(diff, side) {
   const text = diff?.[`${side}NormalizedText`];
@@ -120,17 +123,18 @@ function prepareWords(words, duration) {
   let previousStart = -Infinity;
   for (let sourceIndex = 0; sourceIndex < words.length; sourceIndex++) {
     const word = words[sourceIndex];
+    const endSeconds = Math.min(word?.endSeconds, duration);
     if (!word || typeof word.text !== 'string' || !Number.isFinite(word.startSeconds) ||
         !Number.isFinite(word.endSeconds) || word.startSeconds < 0 ||
-        word.endSeconds <= word.startSeconds || word.endSeconds > duration ||
-        word.startSeconds < previousStart) {
+        word.endSeconds <= word.startSeconds || word.endSeconds > duration + SAMPLE_TOLERANCE ||
+        endSeconds <= word.startSeconds || word.startSeconds < previousStart) {
       throw new Error('Invalid ASR word timestamps: expected ordered, positive intervals inside the clip');
     }
     previousStart = word.startSeconds;
     // A provider item containing several lexical words retains its WHOLE real
     // interval for each word. Never manufacture internal word timestamps.
     for (const token of lexicalWords(word.text)) result.push({ ...token, sourceIndex,
-      startSeconds: word.startSeconds, endSeconds: word.endSeconds });
+      startSeconds: word.startSeconds, endSeconds });
   }
   if (!result.length) throw new Error('Alignment requires lexical ASR words');
   return result;
@@ -143,13 +147,12 @@ function prepareWords(words, duration) {
  */
 export function segmentErrorDiffContext(diff, words, clip, segment) {
   validateClip(clip); validateClip(segment);
-  const sampleTolerance = 1 / 8000 + 1e-9;
   if (segment.endSeconds - segment.startSeconds > 10 ||
       clip.endSeconds - clip.startSeconds > 10 ||
-      clip.startSeconds > segment.startSeconds + sampleTolerance ||
-      clip.endSeconds < segment.endSeconds - sampleTolerance ||
-      clip.startSeconds < segment.startSeconds - sampleTolerance ||
-      clip.endSeconds > segment.endSeconds + sampleTolerance) {
+      clip.startSeconds > segment.startSeconds + SAMPLE_TOLERANCE ||
+      clip.endSeconds < segment.endSeconds - SAMPLE_TOLERANCE ||
+      clip.startSeconds < segment.startSeconds - SAMPLE_TOLERANCE ||
+      clip.endSeconds > segment.endSeconds + SAMPLE_TOLERANCE) {
     throw new Error('Segment fallback requires a full bounded native segment capture');
   }
   prepareWords(words, clip.endSeconds - clip.startSeconds);
