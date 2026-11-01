@@ -3,7 +3,7 @@ import { Agent, createServer as createHttpServer, request as httpRequest } from 
 import { connect } from 'node:net';
 import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -103,14 +103,12 @@ async function preflight(options) {
     if (!options.browserModelDir) throw new Error('--browser-models=real requires BABEL_E2E_BROWSER_MODEL_DIR containing the real manifest and weights. No models are downloaded implicitly.');
     options.browserModelDir = path.resolve(options.browserModelDir);
     await requirePath(path.join(options.browserModelDir, 'manifest.json'), 'Provision the actual Gold browser model bundle before running the real lane.');
-    const sample = path.join(options.browserModelDir, 'sample-russian-15s.wav');
-    await requirePath(sample, '--browser-models=real requires its actual supplied Russian sample WAV as well as manifest/weights.');
-    const sampleInfo = await stat(sample);
-    if (!sampleInfo.isFile() || sampleInfo.size > 64 * 1024 * 1024) throw new Error('Real browser-model sample must be a regular WAV file no larger than 64 MiB.');
-    if (!isInside(await realpath(options.browserModelDir), await realpath(sample))) throw new Error('Real browser-model sample resolves outside its configured directory.');
-    const { wavInfo } = await import('../fixture-data/speech-fixtures.mjs');
-    const { duration } = wavInfo(await readFile(sample));
-    if (duration > 15) throw new Error('Real browser-model sample-russian-15s.wav must be no longer than 15 seconds.');
+    const sample = 'sample-russian-15s.wav';
+    await requirePath(path.join(options.browserModelDir, sample), '--browser-models=real requires its actual supplied Russian sample WAV as well as manifest/weights.');
+    const { containedFile, wavInfo } = await import('../fixture-data/speech-fixtures.mjs');
+    try {
+      if (wavInfo(await containedFile(await realpath(options.browserModelDir), sample)).duration > 15) throw new Error('must be no longer than 15 seconds.');
+    } catch (error) { throw new Error(`Real browser-model ${sample}: ${error.message}`, { cause: error }); }
   }
   const { chromium } = await import('@playwright/test');
   const executable = options.browserExecutable ? path.resolve(options.browserExecutable) : chromium.executablePath();
@@ -118,12 +116,6 @@ async function preflight(options) {
   options.browserExecutable = executable;
   await requirePath(path.join(packageDir, 'fixtures/recreation/app/node_modules/vite/package.json'), 'Run npm run e2e:install:recreation after generating the pinned snapshot.');
   return options;
-}
-
-// Both paths must already be realpath-resolved.
-function isInside(root, filename) {
-  const relative = path.relative(root, filename);
-  return !relative.startsWith('..') && !path.isAbsolute(relative);
 }
 
 function importModuleSource(source) {
@@ -141,11 +133,13 @@ async function validateBrowserModelDirectory(directory) {
   });
   const { validateManifest } = await importModuleSource(result.outputFiles[0].contents);
   const manifest = validateManifest(JSON.parse(await readFile(path.join(directory, 'manifest.json'), 'utf8')));
+  const { containedPath } = await import('../fixture-data/speech-fixtures.mjs');
   const root = await realpath(directory);
   for (const file of manifest.files) {
-    const filename = await realpath(path.join(root, file.path));
-    if (!isInside(root, filename)) throw new Error(`Browser model file escapes fixture directory: ${file.path}`);
-    if ((await stat(filename)).size !== file.bytes) throw new Error(`Browser model byte size mismatch: ${file.path}`);
+    const { path: filename, size } = await containedPath(root, file.path).catch(error => {
+      throw new Error(`Browser model file ${file.path}: ${error.message}`, { cause: error });
+    });
+    if (size !== file.bytes) throw new Error(`Browser model byte size mismatch: ${file.path}`);
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(filename)) hash.update(chunk);
     if (hash.digest('hex') !== file.sha256) throw new Error(`Browser model SHA-256 mismatch: ${file.path}`);

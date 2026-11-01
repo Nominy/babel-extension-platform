@@ -2,13 +2,19 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { resolve, sep, isAbsolute } from 'node:path';
 import { parseWav } from '../src/scenarios.mjs';
 
-function assert(value, message) { if (!value) throw new Error(`Speech fixture: ${message}`); }
-async function containedFile(root, relative) {
+function assert(value, message) { if (!value) throw new Error(message); }
+/** A regular file named by a simple relative path that stays inside the realpath-resolved `root`. */
+export async function containedPath(root, relative) {
   assert(typeof relative === 'string' && relative && !isAbsolute(relative) && !relative.includes(':') && !relative.split(/[\\/]/).some((part) => !part || part === '.' || part === '..'), 'paths must be simple relative paths inside the configured directory');
   const path = await realpath(resolve(root, relative));
   assert(path.startsWith(root + sep), 'path resolves outside the configured directory');
   const info = await stat(path);
-  assert(info.isFile() && info.size <= 64 * 1024 * 1024, 'file must be a regular file no larger than 64 MiB');
+  assert(info.isFile(), 'path must name a regular file');
+  return { path, size: info.size };
+}
+export async function containedFile(root, relative) {
+  const { path, size } = await containedPath(root, relative);
+  assert(size <= 64 * 1024 * 1024, 'file must be no larger than 64 MiB');
   return readFile(path);
 }
 export function wavInfo(bytes) {
@@ -33,15 +39,19 @@ function annotations(value, duration, label) {
 /** Explicit local input only. Nothing is copied into the reproducible sanitized snapshot. */
 export async function loadSpeechFixtures(directory) {
   if (!directory) return null;
-  const root = await realpath(resolve(directory));
-  const manifest = JSON.parse((await containedFile(root, 'manifest.json')).toString('utf8'));
-  assert(manifest.schema === 'babel-e2e-speech-v1', 'manifest.schema must be babel-e2e-speech-v1');
-  assert(Array.isArray(manifest.tracks) && manifest.tracks.length === 2 && new Set(manifest.tracks.map((track) => track.speaker)).size === 2 && manifest.tracks.every((track) => [1, 2].includes(track.speaker)), 'manifest.tracks must contain speakers 1 and 2 exactly once');
-  const tracks = await Promise.all(manifest.tracks.map(async (track) => {
-    const bytes = await containedFile(root, track.path); return { speaker: track.speaker, bytes, ...wavInfo(bytes) };
-  }));
-  assert(tracks[0].sampleRate === tracks[1].sampleRate && Math.abs(tracks[0].duration - tracks[1].duration) < 1 / tracks[0].sampleRate, 'both lanes must have the same sample rate and duration');
-  return { tracks: new Map(tracks.map((track) => [track.speaker, track.bytes])), sampleRate: tracks[0].sampleRate, duration: tracks[0].duration,
-    annotations: annotations(manifest.annotations, tracks[0].duration, 'annotations'),
-    referenceAnnotations: manifest.referenceAnnotations ? annotations(manifest.referenceAnnotations, tracks[0].duration, 'referenceAnnotations') : null };
+  try {
+    const root = await realpath(resolve(directory));
+    const manifest = JSON.parse((await containedFile(root, 'manifest.json')).toString('utf8'));
+    assert(manifest.schema === 'babel-e2e-speech-v1', 'manifest.schema must be babel-e2e-speech-v1');
+    assert(Array.isArray(manifest.tracks) && manifest.tracks.length === 2 && new Set(manifest.tracks.map((track) => track.speaker)).size === 2 && manifest.tracks.every((track) => [1, 2].includes(track.speaker)), 'manifest.tracks must contain speakers 1 and 2 exactly once');
+    const tracks = await Promise.all(manifest.tracks.map(async (track) => {
+      const bytes = await containedFile(root, track.path); return { speaker: track.speaker, bytes, ...wavInfo(bytes) };
+    }));
+    assert(tracks[0].sampleRate === tracks[1].sampleRate && Math.abs(tracks[0].duration - tracks[1].duration) < 1 / tracks[0].sampleRate, 'both lanes must have the same sample rate and duration');
+    return { tracks: new Map(tracks.map((track) => [track.speaker, track.bytes])), sampleRate: tracks[0].sampleRate, duration: tracks[0].duration,
+      annotations: annotations(manifest.annotations, tracks[0].duration, 'annotations'),
+      referenceAnnotations: manifest.referenceAnnotations ? annotations(manifest.referenceAnnotations, tracks[0].duration, 'referenceAnnotations') : null };
+  } catch (error) {
+    throw new Error(`Speech fixture: ${error.message}`, { cause: error });
+  }
 }
