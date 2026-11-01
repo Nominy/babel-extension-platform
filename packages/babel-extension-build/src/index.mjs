@@ -101,8 +101,7 @@ export async function packExtension(config) {
   }
 
   const { entries, zipName, zipOutputDir, zipPath: explicitZipPath } = await config.collectPackResult();
-  const resolvedZipOutputDir = zipOutputDir ? resolve(config.rootDir, zipOutputDir) : resolve(config.rootDir, '.artifacts');
-  const zipPath = explicitZipPath ? resolve(config.rootDir, explicitZipPath) : resolve(resolvedZipOutputDir, zipName);
+  const zipPath = resolve(config.rootDir, explicitZipPath || join(zipOutputDir || '.artifacts', zipName));
 
   console.log(`Packing ${entries.length} files...`);
   for (const entry of entries) {
@@ -149,63 +148,32 @@ export async function runPublishCws(config) {
   console.log(`ZIP: ${zipPath}`);
 
   const accessToken = await getAccessToken();
-  const uploadUrl = createUploadUrl(itemTarget.publisherId, itemTarget.extensionId);
-  const publishUrl = createPublishUrl(itemTarget.publisherId, itemTarget.extensionId);
-  const statusUrl = createStatusUrl(itemTarget.publisherId, itemTarget.extensionId);
-
   const storeVersions = await fetchStoreVersions({ ...itemTarget, accessToken });
   assertVersionAboveStore(manifest.version, storeVersions);
 
+  const itemUrl = (action) => createItemUrl(itemTarget.publisherId, itemTarget.extensionId, action);
   if (cancelPending) {
-    const cancelResult = await requestJson(createCancelSubmissionUrl(itemTarget.publisherId, itemTarget.extensionId), {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`
-      }
-    });
+    const cancelResult = await requestStore(itemUrl('cancelSubmission'), accessToken, 'POST');
     ensureApiSuccess(cancelResult, 'submission cancellation');
     console.log(`Cancelled pending Chrome Web Store submission for ${itemTarget.extensionId}.`);
   }
 
   const zipBuffer = await readFile(zipPath);
-
-  const uploadResult = await requestJson(uploadUrl, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/zip'
-    },
-    body: zipBuffer
-  });
+  const uploadResult = await requestStore(itemUrl('upload'), accessToken, 'POST', { 'Content-Type': 'application/zip' }, zipBuffer);
   ensureApiSuccess(uploadResult, 'upload');
 
-  const finalUploadResult = await waitForUploadIfNeeded(uploadResult, accessToken, statusUrl, pollIntervalMs, pollTimeoutMs);
+  const finalUploadResult = await waitForUploadIfNeeded(uploadResult, accessToken, itemUrl('fetchStatus'), pollIntervalMs, pollTimeoutMs);
   ensureApiSuccess(finalUploadResult, 'upload status');
 
   console.log(`Upload response:\n${formatJson(finalUploadResult)}`);
 
-  const publishBody = {};
-  if (publishType !== 'DEFAULT_PUBLISH') {
-    publishBody.publishType = publishType;
-  }
-  if (skipReview) {
-    publishBody.skipReview = true;
-  }
-
-  const publishHeaders = {
-    Authorization: `Bearer ${accessToken}`
+  const publishBody = {
+    ...(publishType !== 'DEFAULT_PUBLISH' ? { publishType } : {}),
+    ...(skipReview ? { skipReview: true } : {})
   };
-  const publishOptions = {
-    method: 'POST',
-    headers: publishHeaders
-  };
-
-  if (Object.keys(publishBody).length > 0) {
-    publishHeaders['Content-Type'] = 'application/json';
-    publishOptions.body = JSON.stringify(publishBody);
-  }
-
-  const publishResult = await requestJson(publishUrl, publishOptions);
+  const publishResult = Object.keys(publishBody).length > 0
+    ? await requestStore(itemUrl('publish'), accessToken, 'POST', { 'Content-Type': 'application/json' }, JSON.stringify(publishBody))
+    : await requestStore(itemUrl('publish'), accessToken, 'POST');
   ensureApiSuccess(publishResult, 'publish');
 
   console.log(`Publish response:\n${formatJson(publishResult)}`);
@@ -232,12 +200,7 @@ export async function runPublishCws(config) {
  * the published revision and the revision submitted for review (if any).
  */
 export async function fetchStoreVersions({ publisherId, extensionId, accessToken }) {
-  const status = await requestJson(createStatusUrl(publisherId, extensionId), {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${accessToken}`
-    }
-  });
+  const status = await requestStore(createItemUrl(publisherId, extensionId, 'fetchStatus'), accessToken, 'GET');
   ensureApiSuccess(status, 'fetchStatus');
 
   return {
@@ -442,6 +405,14 @@ function parseDotenv(source) {
   return result;
 }
 
+const LEGACY_DEPLOY_KEYS = {
+  secret: 'CWS_CLIENT_SECRET',
+  'refresh-token': 'CWS_REFRESH_TOKEN',
+  'access-token': 'CWS_ACCESS_TOKEN',
+  'client-id': 'CWS_CLIENT_ID',
+  'the extension': 'CWS_ITEM_URL'
+};
+
 function parseLegacyDeployData(source) {
   const legacy = {};
   let currentKey = null;
@@ -462,20 +433,10 @@ function parseLegacyDeployData(source) {
   }
 
   const result = {};
-  if (legacy.secret) {
-    result.CWS_CLIENT_SECRET = legacy.secret;
-  }
-  if (legacy['refresh-token']) {
-    result.CWS_REFRESH_TOKEN = legacy['refresh-token'];
-  }
-  if (legacy['access-token']) {
-    result.CWS_ACCESS_TOKEN = legacy['access-token'];
-  }
-  if (legacy['client-id']) {
-    result.CWS_CLIENT_ID = legacy['client-id'];
-  }
-  if (legacy['the extension']) {
-    result.CWS_ITEM_URL = legacy['the extension'];
+  for (const [legacyKey, envKey] of Object.entries(LEGACY_DEPLOY_KEYS)) {
+    if (legacy[legacyKey]) {
+      result[envKey] = legacy[legacyKey];
+    }
   }
   return result;
 }
@@ -497,39 +458,30 @@ async function createZip(outPath, entries) {
     const stored = useDeflate ? compressed : raw;
     const nameBytes = Buffer.from(rel.replace(/\\/g, '/'), 'utf-8');
 
-    // General-purpose flag bit 11: names are UTF-8.
+    // Local and central headers share this run: version needed, flags (bit 11:
+    // UTF-8 names), method, DOS time/date, CRC, sizes, name and extra lengths.
+    const fields = Buffer.alloc(26);
+    writeUInt16LE(fields, 20, 0);
+    writeUInt16LE(fields, 0x0800, 2);
+    writeUInt16LE(fields, method, 4);
+    writeUInt16LE(fields, dosTime, 6);
+    writeUInt16LE(fields, dosDate, 8);
+    writeUInt32LE(fields, crc, 10);
+    writeUInt32LE(fields, stored.length, 14);
+    writeUInt32LE(fields, raw.length, 18);
+    writeUInt16LE(fields, nameBytes.length, 22);
+
     const local = Buffer.alloc(30 + nameBytes.length);
     writeUInt32LE(local, 0x04034b50, 0);
-    writeUInt16LE(local, 20, 4);
-    writeUInt16LE(local, 0x0800, 6);
-    writeUInt16LE(local, method, 8);
-    writeUInt16LE(local, dosTime, 10);
-    writeUInt16LE(local, dosDate, 12);
-    writeUInt32LE(local, crc, 14);
-    writeUInt32LE(local, stored.length, 18);
-    writeUInt32LE(local, raw.length, 22);
-    writeUInt16LE(local, nameBytes.length, 26);
-    writeUInt16LE(local, 0, 28);
+    fields.copy(local, 4);
     nameBytes.copy(local, 30);
     parts.push(local, stored);
 
+    // Comment length, disk, attributes are zero.
     const central = Buffer.alloc(46 + nameBytes.length);
     writeUInt32LE(central, 0x02014b50, 0);
     writeUInt16LE(central, 20, 4);
-    writeUInt16LE(central, 20, 6);
-    writeUInt16LE(central, 0x0800, 8);
-    writeUInt16LE(central, method, 10);
-    writeUInt16LE(central, dosTime, 12);
-    writeUInt16LE(central, dosDate, 14);
-    writeUInt32LE(central, crc, 16);
-    writeUInt32LE(central, stored.length, 20);
-    writeUInt32LE(central, raw.length, 24);
-    writeUInt16LE(central, nameBytes.length, 28);
-    writeUInt16LE(central, 0, 30);
-    writeUInt16LE(central, 0, 32);
-    writeUInt16LE(central, 0, 34);
-    writeUInt16LE(central, 0, 36);
-    writeUInt32LE(central, 0, 38);
+    fields.copy(central, 6);
     writeUInt32LE(central, offset, 42);
     nameBytes.copy(central, 46);
     centralHeaders.push(central);
@@ -720,23 +672,25 @@ async function requestJson(url, options) {
   return payload ?? {};
 }
 
+/** A Chrome Web Store API request authorized by the OAuth access token. */
+function requestStore(url, accessToken, method, headers = {}, body) {
+  return requestJson(url, {
+    method,
+    headers: { Authorization: `Bearer ${accessToken}`, ...headers },
+    ...(body === undefined ? {} : { body })
+  });
+}
+
 async function waitForUploadIfNeeded(initialResult, accessToken, statusUrl, intervalMs, timeoutMs) {
-  const initialState = findDeepProperty(initialResult, 'uploadState');
-  if (initialState !== 'UPLOAD_IN_PROGRESS') {
+  if (findDeepProperty(initialResult, 'uploadState') !== 'UPLOAD_IN_PROGRESS') {
     return initialResult;
   }
 
   const startedAt = Date.now();
   while (Date.now() - startedAt < timeoutMs) {
     await new Promise((resolvePromise) => setTimeout(resolvePromise, intervalMs));
-    const statusResult = await requestJson(statusUrl, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${accessToken}`
-      }
-    });
-    const uploadState = findDeepProperty(statusResult, 'uploadState');
-    if (uploadState !== 'UPLOAD_IN_PROGRESS') {
+    const statusResult = await requestStore(statusUrl, accessToken, 'GET');
+    if (findDeepProperty(statusResult, 'uploadState') !== 'UPLOAD_IN_PROGRESS') {
       return statusResult;
     }
   }
@@ -744,20 +698,9 @@ async function waitForUploadIfNeeded(initialResult, accessToken, statusUrl, inte
   throw new Error(`Timed out after ${timeoutMs}ms while waiting for Chrome Web Store upload processing.`);
 }
 
-function createUploadUrl(publisherId, extensionId) {
-  return `https://chromewebstore.googleapis.com/upload/v2/publishers/${encodeURIComponent(publisherId)}/items/${extensionId}:upload`;
-}
-
-function createPublishUrl(publisherId, extensionId) {
-  return `https://chromewebstore.googleapis.com/v2/publishers/${encodeURIComponent(publisherId)}/items/${extensionId}:publish`;
-}
-
-function createStatusUrl(publisherId, extensionId) {
-  return `https://chromewebstore.googleapis.com/v2/publishers/${encodeURIComponent(publisherId)}/items/${extensionId}:fetchStatus`;
-}
-
-function createCancelSubmissionUrl(publisherId, extensionId) {
-  return `https://chromewebstore.googleapis.com/v2/publishers/${encodeURIComponent(publisherId)}/items/${extensionId}:cancelSubmission`;
+function createItemUrl(publisherId, extensionId, action) {
+  const base = action === 'upload' ? 'https://chromewebstore.googleapis.com/upload' : 'https://chromewebstore.googleapis.com';
+  return `${base}/v2/publishers/${encodeURIComponent(publisherId)}/items/${extensionId}:${action}`;
 }
 
 function normalizePublishType(value) {
@@ -779,7 +722,7 @@ function readBooleanOption(args, name, environmentValue) {
 
 function parsePositiveInteger(value, label) {
   const numeric = Number(value);
-  if (!Number.isFinite(numeric) || numeric <= 0 || !Number.isInteger(numeric)) {
+  if (!Number.isInteger(numeric) || numeric <= 0) {
     throw new Error(`Expected a positive integer for ${label}, got: ${value}`);
   }
   return numeric;
@@ -853,25 +796,10 @@ async function resolveClientId(accessToken, sourceLabel) {
   return clientId;
 }
 
-function resolveExecutable(command) {
-  if (process.platform === 'win32' && command === 'npm') {
-    return 'npm.cmd';
-  }
-  return command;
-}
-
 function runCommand(command, args, cwd) {
-  const executable = resolveExecutable(command);
-  if (process.platform === 'win32' && executable.endsWith('.cmd')) {
-    execFileSync(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', executable, ...args], {
-      cwd,
-      stdio: 'inherit'
-    });
-    return;
-  }
-
-  execFileSync(executable, args, {
-    cwd,
-    stdio: 'inherit'
-  });
+  const executable = process.platform === 'win32' && command === 'npm' ? 'npm.cmd' : command;
+  const [file, fileArgs] = process.platform === 'win32' && executable.endsWith('.cmd')
+    ? [process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', executable, ...args]]
+    : [executable, args];
+  execFileSync(file, fileArgs, { cwd, stdio: 'inherit' });
 }
