@@ -49,11 +49,13 @@ export function themeRoot(element, accent = 'white') {
   return element;
 }
 
+function styleAttributes({ variant, size, tone }) {
+  return Object.entries({ variant, size, tone }).filter(([, value]) => value).map(([key, value]) => [`data-${key}`, value]);
+}
+
 export function applyComponent(element, component, props = {}) {
   element.classList.add(`bui-${component}`);
-  if (props.variant) element.setAttribute('data-variant', props.variant);
-  if (props.size) element.setAttribute('data-size', props.size);
-  if (props.tone) element.setAttribute('data-tone', props.tone);
+  for (const [name, value] of styleAttributes(props)) element.setAttribute(name, value);
   if (props.accent) themeRoot(element, props.accent);
   return element;
 }
@@ -83,9 +85,7 @@ export function createReactComponents(createElement) {
   const component = name => ({ as = tags[name] || 'div', accent, variant, size, tone, className = '', children, ...props }) => {
     const theme = accent ? themeProps(accent) : {};
     const merged = { ...theme, ...props, className: [theme.className, componentClass(name, className)].filter(Boolean).join(' ') };
-    if (variant) merged['data-variant'] = variant;
-    if (size) merged['data-size'] = size;
-    if (tone) merged['data-tone'] = tone;
+    Object.assign(merged, Object.fromEntries(styleAttributes({ variant, size, tone })));
     if (as === 'button') merged.type ??= 'button';
     if (theme.style) merged.style = { ...theme.style, ...props.style };
     return createElement(as, merged, children);
