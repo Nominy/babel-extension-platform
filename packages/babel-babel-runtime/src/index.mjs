@@ -63,34 +63,27 @@ export function registerDomLifecycle(ensureMounted, options = {}) {
     throw new TypeError('registerDomLifecycle requires an ensureMounted callback.');
   }
 
-  const root =
-    options.root ||
-    (typeof document !== 'undefined' && document.documentElement ? document.documentElement : null);
-  let observer = null;
-
-  if (root && typeof MutationObserver !== 'undefined') {
-    observer = new MutationObserver(() => {
-      ensureMounted();
-    });
-    observer.observe(root, { childList: true, subtree: true });
-  }
-
+  const root = options.root || (typeof document !== 'undefined' && document.documentElement) || null;
+  const observer = root && typeof MutationObserver !== 'undefined' ? new MutationObserver(() => ensureMounted()) : null;
+  observer?.observe(root, { childList: true, subtree: true });
   ensureMounted();
-
-  return () => {
-    observer?.disconnect();
-  };
+  return () => observer?.disconnect();
 }
 
 // Cache locations, not Fibers or their props. Every hit follows child/sibling
 // links from the committed root; return pointers can belong to a stale alternate.
 const nativeLocations = new WeakMap();
 
+/** The location cache for a root, adopted from its alternate after a commit swap. */
+function rootLocations(root) {
+  const locations = nativeLocations.get(root) || nativeLocations.get(root.alternate) || new Map();
+  nativeLocations.set(root, locations);
+  return locations;
+}
+
 function findLocatedDescendant(root, matches, context) {
   if (!root) return null;
-  let locations = nativeLocations.get(root) || nativeLocations.get(root.alternate);
-  if (!locations) locations = new Map();
-  nativeLocations.set(root, locations);
+  const locations = rootLocations(root);
   const location = locations.get(matches);
   if (location) {
     let fiber = root;
@@ -393,9 +386,8 @@ function indexClassicLocations(root, inputs, index) {
   }
   if (root) {
     index.roots.set(root, rows);
-    const locations = nativeLocations.get(root) || nativeLocations.get(root.alternate) || new Map();
+    const locations = rootLocations(root);
     for (const [matches, path] of native) locations.set(matches, path);
-    nativeLocations.set(root, locations);
   }
   return { panel, transcript, owners };
 }
@@ -599,6 +591,11 @@ export function createBabelRowIdentityIndex(documentRef = document) {
   let previousRoot = null, previousAnnotations = null, previousTracks = null;
   let records = [], snapshot = null, revision = 0;
   let labels = new Map();
+  function reset() {
+    previousRoot = previousAnnotations = previousTracks = snapshot = null;
+    records = [];
+    labels.clear();
+  }
   return {
     reconcile(committed = false) {
       const root = findBabelEditorLocation(documentRef, true)?.current;
@@ -606,20 +603,17 @@ export function createBabelRowIdentityIndex(documentRef = document) {
       const surfaces = readNativeSurfaces(editor);
       if (!surfaces) {
         if (snapshot) revision++;
-        previousRoot = previousAnnotations = previousTracks = snapshot = null;
-        records = [];
-        labels.clear();
+        reset();
         return null;
       }
       const { panel, transcript, reviewActionId, readOnly } = surfaces;
       const samePointerCommit = committed && previousRoot === root;
       let labelsChanged = false;
       if (!snapshot || previousTracks !== panel.tracks || samePointerCommit) {
+        // Labels are never undefined, so a missing ID also reads as a change.
         const nextLabels = new Map((panel.tracks || []).map(track => [track.id, track.label ?? '']));
-        labelsChanged = labels.size !== nextLabels.size;
-        if (!labelsChanged) for (const [id, label] of nextLabels) {
-          if (!labels.has(id) || labels.get(id) !== label) { labelsChanged = true; break; }
-        }
+        labelsChanged = labels.size !== nextLabels.size ||
+          Array.from(nextLabels).some(([id, label]) => labels.get(id) !== label);
         labels = nextLabels;
       }
       const changedBoundary = !snapshot || snapshot.reviewActionId !== reviewActionId ||
@@ -652,11 +646,7 @@ export function createBabelRowIdentityIndex(documentRef = document) {
         activeIds: Array.from(transcript.activeIds || []), editingId: transcript.editingId };
       return snapshot;
     },
-    dispose() {
-      previousRoot = previousAnnotations = previousTracks = snapshot = null;
-      records = [];
-      labels.clear();
-    }
+    dispose: reset
   };
 }
 
@@ -787,52 +777,53 @@ export function readBabelPlaybackBindings(documentRef = document) {
   const { waves, waveTracks } = membership;
   const recordingTracks = readRecordingTracks(editor.memoizedProps);
   const recordingSources = editor.memoizedProps.transcriptionChunkProcessedRecordings.map(recording => recording.processedRecordingUrl);
-  const transport = findLocatedDescendant(editor, isTransportProps)?.memoizedProps;
-  const toolbar = findLocatedDescendant(editor, isToolbarProps, editor.memoizedProps.reviewActionId);
-  const speedSelect = findLocatedDescendant(toolbar, isSpeedSelectProps)?.memoizedProps;
   const reviewActionId = editor.memoizedProps.reviewActionId;
-  function isCurrent() {
+  const transport = findLocatedDescendant(editor, isTransportProps)?.memoizedProps;
+  const toolbar = findLocatedDescendant(editor, isToolbarProps, reviewActionId);
+  const speedSelect = findLocatedDescendant(toolbar, isSpeedSelectProps)?.memoizedProps;
+  /** The live editor while it still binds these recordings, else null. */
+  function currentEditor() {
     const current = findBabelEditorFiber(documentRef);
-    if (!isSameEditor(current, editor, reviewActionId, membership)) return false;
+    if (!isSameEditor(current, editor, reviewActionId, membership)) return null;
     const tracks = readRecordingTracks(current.memoizedProps);
     const recordings = current.memoizedProps.transcriptionChunkProcessedRecordings;
-    if (tracks.length !== recordingTracks.length) return false;
+    if (tracks.length !== recordingTracks.length) return null;
     for (let index = 0; index < tracks.length; index++) {
       if (tracks[index].id !== recordingTracks[index].id || tracks[index].label !== recordingTracks[index].label ||
-          recordings[index].processedRecordingUrl !== recordingSources[index]) return false;
+          recordings[index].processedRecordingUrl !== recordingSources[index]) return null;
     }
-    return true;
+    return current;
   }
+  // Commands resolve their native callback again in case React committed since binding.
   return {
     reviewActionId,
     waves,
     waveTracks,
     recordingTracks,
-    isCurrent,
+    isCurrent: () => currentEditor() !== null,
     seekToTime: transport ? seconds => {
-      const current = findBabelEditorFiber(documentRef);
-      if (!Number.isFinite(seconds) || !isCurrent()) return;
-      // Resolve again if React committed since this command was obtained.
-      const currentTransport = findLocatedDescendant(current, isTransportProps)?.memoizedProps;
+      const current = Number.isFinite(seconds) && currentEditor();
       // A null recording leaves the selected turn unchanged; the native callback
       // still seeks all tracks through its own synchronization guard.
-      currentTransport?.onSeekToAnnotation({ startTimeInSeconds: seconds, processedRecordingId: null });
+      if (current) findLocatedDescendant(current, isTransportProps)?.memoizedProps
+        .onSeekToAnnotation({ startTimeInSeconds: seconds, processedRecordingId: null });
     } : null,
     togglePlayPause: transport ? () => {
-      if (!isCurrent()) return;
-      return findLocatedDescendant(findBabelEditorFiber(documentRef), isTransportProps)?.memoizedProps.onPlayPause();
+      const current = currentEditor();
+      if (current) return findLocatedDescendant(current, isTransportProps)?.memoizedProps.onPlayPause();
     } : null,
     speedValue: Number.isFinite(toolbar?.memoizedProps.speedValue) ? toolbar.memoizedProps.speedValue : null,
     setSpeed: speedSelect ? speed => {
-      if (!isCurrent()) return;
-      const current = findBabelEditorFiber(documentRef);
+      const current = currentEditor();
+      if (!current) return;
       const currentToolbar = findLocatedDescendant(current, isToolbarProps, reviewActionId);
       return findLocatedDescendant(currentToolbar, isSpeedSelectProps)?.memoizedProps.onValueChange(speed);
     } : null,
     zoomValue: Number.isFinite(toolbar?.memoizedProps.zoomValue) ? toolbar.memoizedProps.zoomValue : null,
     setZoom: typeof toolbar?.memoizedProps.onZoomChange === 'function' ? value => {
-      if (!isCurrent() || !Array.isArray(value) || value.length !== 1 || !Number.isFinite(value[0])) return;
-      return findLocatedDescendant(findBabelEditorFiber(documentRef), isToolbarProps, reviewActionId)?.memoizedProps.onZoomChange(value);
+      const current = currentEditor();
+      if (!current || !Array.isArray(value) || value.length !== 1 || !Number.isFinite(value[0])) return;
+      return findLocatedDescendant(current, isToolbarProps, reviewActionId)?.memoizedProps.onZoomChange(value);
     } : null
   };
 }
@@ -901,27 +892,13 @@ export function createPageBridge(config) {
       script.onload = () => script.remove();
     },
     post(type, payload = {}) {
-      window.postMessage(
-        {
-          source: config.commandSource,
-          type,
-          ...payload
-        },
-        '*'
-      );
+      window.postMessage({ source: config.commandSource, type, ...payload }, '*');
     },
     subscribe(type, listener) {
       const handler = (event) => {
-        if (event.source !== window) {
-          return;
-        }
-
+        if (event.source !== window) return;
         const data = event.data;
-        if (!data || data.source !== config.eventSource || data.type !== type) {
-          return;
-        }
-
-        if (data.payload !== undefined) {
+        if (data && data.source === config.eventSource && data.type === type && data.payload !== undefined) {
           listener(data.payload);
         }
       };
