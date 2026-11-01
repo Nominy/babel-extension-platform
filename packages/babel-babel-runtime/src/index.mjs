@@ -66,7 +66,13 @@ export function registerDomLifecycle(ensureMounted, options = {}) {
   const root = options.root || (typeof document !== 'undefined' && document.documentElement) || null;
   const observer = root && typeof MutationObserver !== 'undefined' ? new MutationObserver(() => ensureMounted()) : null;
   observer?.observe(root, { childList: true, subtree: true });
-  ensureMounted();
+  try {
+    ensureMounted();
+  } catch (error) {
+    // Registration failed and the caller gets no dispose handle; do not leave the observer live.
+    observer?.disconnect();
+    throw error;
+  }
   return () => observer?.disconnect();
 }
 
@@ -896,7 +902,7 @@ export function createPageBridge(config) {
       script.onload = () => script.remove();
     },
     post(type, payload = {}) {
-      window.postMessage({ source: config.commandSource, type, ...payload }, '*');
+      window.postMessage({ ...payload, source: config.commandSource, type }, '*');
     },
     subscribe(type, listener) {
       const handler = (event) => {
