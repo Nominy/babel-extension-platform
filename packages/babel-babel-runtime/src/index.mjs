@@ -109,9 +109,7 @@ function findLocatedDescendant(root, matches, context) {
     if (!fiber || visited.has(fiber)) continue;
     visited.add(fiber);
     if (matches(fiber.memoizedProps, context)) {
-      const path = [];
-      for (let edge = entry; edge.parent; edge = edge.parent) path.push(edge.index);
-      locations.set(matches, path.reverse());
+      locations.set(matches, entryPath(entry));
       return fiber;
     }
     if (entry.parent && fiber.sibling) {
@@ -121,6 +119,13 @@ function findLocatedDescendant(root, matches, context) {
   }
   locations.delete(matches);
   return null;
+}
+
+/** Child/sibling indices from the walk root to a pending-walk entry. */
+function entryPath(entry) {
+  const path = [];
+  for (let edge = entry; edge.parent; edge = edge.parent) path.push(edge.index);
+  return path.reverse();
 }
 
 function isEditorProps(props) {
@@ -320,14 +325,16 @@ function classicInputIndex(inputs) {
     return descriptor.value;
   }
   const index = { byId: new Map(), roots: new WeakMap() };
-  for (const [row, input] of inputs) {
-    const id = input.annotation?.id;
-    let rows = index.byId.get(id);
-    if (!rows) index.byId.set(id, rows = new Set());
-    rows.add(row);
-  }
+  for (const [row, input] of inputs) indexClassicRow(index, input.annotation?.id, row);
   Object.defineProperty(inputs, classicInputIndexKey, { value: index });
   return index;
+}
+
+function indexClassicRow(index, id, row) {
+  let rows = index.byId.get(id);
+  if (!rows) index.byId.set(id, rows = new Set());
+  rows.add(row);
+  return rows;
 }
 
 export function registerBabelClassicInput(row, input) {
@@ -335,9 +342,7 @@ export function registerBabelClassicInput(row, input) {
   if (inputs.has(row) && inputs.get(row) !== input) throw new Error('classic-input-already-owned');
   const index = classicInputIndex(inputs);
   const id = input.annotation?.id;
-  let rows = index.byId.get(id);
-  if (!rows) index.byId.set(id, rows = new Set());
-  rows.add(row);
+  const rows = indexClassicRow(index, id, row);
   inputs.set(row, input);
   return () => {
     if (inputs.get(row) !== input) return;
@@ -376,9 +381,7 @@ function indexClassicLocations(root, inputs, index) {
     const isPanel = !panel && isTranscriptPanelProps(props);
     const isTranscript = !transcript && isTranscriptProps(props);
     if (row || isPanel || isTranscript) {
-      const path = [];
-      for (let edge = entry; edge.parent; edge = edge.parent) path.push(edge.index);
-      path.reverse();
+      const path = entryPath(entry);
       if (row) { rows.set(row, path); owners.set(row, owner); }
       if (isPanel) { panel = props; native.set(isTranscriptPanelProps, path); }
       if (isTranscript) { transcript = props; native.set(isTranscriptProps, path); }
@@ -518,14 +521,18 @@ function pendingNativeText(root, annotations, documentRef) {
  * @returns {import('./index.js').BabelNativeSessionState | null}
  */
 export function readBabelSessionState(documentRef = document) {
-  const editor = findBabelEditorFiber(documentRef);
-  const panel = findLocatedDescendant(editor, isTranscriptPanelProps)?.memoizedProps;
+  const surfaces = readNativeSurfaces(findBabelEditorFiber(documentRef));
+  return surfaces && { reviewActionId: surfaces.reviewActionId, readOnly: surfaces.readOnly };
+}
+
+/** The committed transcript panel and transcript under one workbench, with the shared readonly rule. */
+function readNativeSurfaces(editor) {
+  const panelFiber = findLocatedDescendant(editor, isTranscriptPanelProps);
   const transcript = findLocatedDescendant(editor, isTranscriptProps)?.memoizedProps;
-  if (!editor || !panel || !transcript) return null;
-  return {
-    reviewActionId: editor.memoizedProps.reviewActionId,
-    readOnly: nativeReadOnly(editor.memoizedProps, panel, transcript)
-  };
+  if (!panelFiber || !transcript) return null;
+  const panel = panelFiber.memoizedProps;
+  return { panelFiber, panel, transcript, reviewActionId: editor.memoizedProps.reviewActionId,
+    readOnly: nativeReadOnly(editor.memoizedProps, panel, transcript) };
 }
 
 /** Current committed annotation array without Slate, history, or controller discovery. */
@@ -563,15 +570,14 @@ function findCurrentAnnotation(annotations, annotationId) {
  */
 export function readBabelTurnIdentity(annotationId, documentRef = document) {
   if (typeof annotationId !== 'string' || !annotationId) return null;
-  const editor = findBabelEditorFiber(documentRef);
-  const panel = findLocatedDescendant(editor, isTranscriptPanelProps)?.memoizedProps;
-  const transcript = findLocatedDescendant(editor, isTranscriptProps)?.memoizedProps;
-  if (!editor || !panel || !transcript) return null;
+  const surfaces = readNativeSurfaces(findBabelEditorFiber(documentRef));
+  if (!surfaces) return null;
+  const { panel, transcript } = surfaces;
   const annotation = findCurrentAnnotation(panel.annotations, annotationId);
   if (!annotation) return null;
   const processedRecordingId = annotation.processedRecordingId ?? null;
   return {
-    reviewActionId: editor.memoizedProps.reviewActionId,
+    reviewActionId: surfaces.reviewActionId,
     annotationId,
     processedRecordingId,
     trackLabel: panel.tracks?.find(track => track.id === processedRecordingId)?.label ?? '',
@@ -579,7 +585,7 @@ export function readBabelTurnIdentity(annotationId, documentRef = document) {
     endSeconds: annotation.endTimeInSeconds ?? null,
     isActive: transcript.activeIds?.has(annotationId) === true,
     isEditing: transcript.editingId === annotationId,
-    readOnly: nativeReadOnly(editor.memoizedProps, panel, transcript)
+    readOnly: surfaces.readOnly
   };
 }
 
@@ -597,17 +603,15 @@ export function createBabelRowIdentityIndex(documentRef = document) {
     reconcile(committed = false) {
       const root = findBabelEditorLocation(documentRef, true)?.current;
       const editor = findLocatedDescendant(root, isEditorProps);
-      const panel = findLocatedDescendant(editor, isTranscriptPanelProps)?.memoizedProps;
-      const transcript = findLocatedDescendant(editor, isTranscriptProps)?.memoizedProps;
-      if (!editor || !panel || !transcript) {
+      const surfaces = readNativeSurfaces(editor);
+      if (!surfaces) {
         if (snapshot) revision++;
         previousRoot = previousAnnotations = previousTracks = snapshot = null;
         records = [];
         labels.clear();
         return null;
       }
-      const reviewActionId = editor.memoizedProps.reviewActionId;
-      const readOnly = nativeReadOnly(editor.memoizedProps, panel, transcript);
+      const { panel, transcript, reviewActionId, readOnly } = surfaces;
       const samePointerCommit = committed && previousRoot === root;
       let labelsChanged = false;
       if (!snapshot || previousTracks !== panel.tracks || samePointerCommit) {
@@ -661,12 +665,9 @@ export function createBabelRowIdentityIndex(documentRef = document) {
 // workbench so filtered/readonly views never substitute stale DOM text.
 export function readBabelTranscriptBindings(documentRef = document) {
   const editor = findBabelEditorFiber(documentRef);
-  if (!editor) return null;
-  const panelFiber = findLocatedDescendant(editor, isTranscriptPanelProps);
-  const panel = panelFiber?.memoizedProps;
-  if (!panel) return null;
-  const transcript = findLocatedDescendant(editor, isTranscriptProps)?.memoizedProps;
-  if (!transcript) return null;
+  const surfaces = readNativeSurfaces(editor);
+  if (!surfaces) return null;
+  const { panelFiber, panel, transcript } = surfaces;
   let controller = null;
   for (let hook = editor.memoizedState; hook; hook = hook.next) {
     const state = hook.memoizedState;
@@ -705,8 +706,8 @@ export function readBabelTranscriptBindings(documentRef = document) {
     }
   }
   return {
-    reviewActionId: editor.memoizedProps.reviewActionId,
-    readOnly: nativeReadOnly(editor.memoizedProps, panel, transcript),
+    reviewActionId: surfaces.reviewActionId,
+    readOnly: surfaces.readOnly,
     annotations: panel.annotations,
     pendingTextById: pendingNativeText(editor, panel.annotations, documentRef),
     tracks: panel.tracks,
@@ -773,6 +774,12 @@ function readRecordingTracks(props) {
   return tracks;
 }
 
+/** The live editor is the bound one (or its alternate) with the same task and wave registry. */
+function isSameEditor(current, editor, reviewActionId, membership) {
+  return (current === editor || current?.alternate === editor) &&
+    current.memoizedProps.reviewActionId === reviewActionId && readEditorWaves(current) === membership;
+}
+
 export function readBabelPlaybackBindings(documentRef = document) {
   const editor = findBabelEditorFiber(documentRef);
   if (!editor) return null;
@@ -786,8 +793,7 @@ export function readBabelPlaybackBindings(documentRef = document) {
   const reviewActionId = editor.memoizedProps.reviewActionId;
   function isCurrent() {
     const current = findBabelEditorFiber(documentRef);
-    if ((current !== editor && current?.alternate !== editor) ||
-        current?.memoizedProps.reviewActionId !== reviewActionId || readEditorWaves(current) !== membership) return false;
+    if (!isSameEditor(current, editor, reviewActionId, membership)) return false;
     const tracks = readRecordingTracks(current.memoizedProps);
     const recordings = current.memoizedProps.transcriptionChunkProcessedRecordings;
     if (tracks.length !== recordingTracks.length) return false;
@@ -865,9 +871,7 @@ export function readBabelTrackBindings(documentRef = document) {
     reviewActionId, tracks,
     isCurrent() {
       const current = findBabelEditorFiber(documentRef);
-      if ((current !== editor && current?.alternate !== editor) ||
-          current?.memoizedProps.reviewActionId !== reviewActionId || current.memoizedProps.mode !== mode ||
-          readEditorWaves(current) !== membership) return false;
+      if (!isSameEditor(current, editor, reviewActionId, membership) || current.memoizedProps.mode !== mode) return false;
       const sources = current.memoizedProps.transcriptionChunkProcessedRecordings;
       return sources.length === recordings.length && sources.every((recording, index) =>
         recording.processedRecordingId === recordings[index].id && recording.processedRecordingUrl === recordings[index].source);
@@ -890,15 +894,8 @@ export function parseBabelRoute(
 export function createPageBridge(config) {
   return {
     inject() {
-      if (!config.injectScriptPath) {
-        return;
-      }
-
       const script = document.createElement('script');
       script.src = config.injectScriptPath;
-      for (const [key, value] of Object.entries(config.injectScriptDataset || {})) {
-        script.dataset[key] = value;
-      }
       script.async = false;
       (document.documentElement || document.head).appendChild(script);
       script.onload = () => script.remove();

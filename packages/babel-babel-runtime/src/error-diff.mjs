@@ -266,15 +266,11 @@ function targetAgreesWithGap(target, side) {
 }
 
 function canShareContext(human, machine, direction) {
-  const from = direction === 'after' ? machine.last : 0;
-  const to = direction === 'after' ? machine.tokens.length : machine.first;
-  const values = new Set();
-  for (let i = from; i < to; i++) values.add(machine.tokens[i].value);
-  const humanFrom = direction === 'after' ? human.last : 0;
-  const humanTo = direction === 'after' ? human.tokens.length : human.first;
-  for (let i = humanFrom; i < humanTo; i++) if (values.has(human.tokens[i].value)) return true;
-  return false;
+  const outside = side => direction === 'after' ? side.tokens.slice(side.last) : side.tokens.slice(0, side.first);
+  const values = new Set(outside(machine).map(token => token.value));
+  return outside(human).some(token => values.has(token.value));
 }
+
 function sharedAnchors(sides, count) {
   const [human, machine] = sides, common = [];
   let left = -1, right = -1;
@@ -286,7 +282,6 @@ function sharedAnchors(sides, count) {
   }
   return { common, left, right };
 }
-
 
 /** Find the smallest jointly anchored window around the original paired spans. */
 export function alignErrorDiffContext(diff, words, clip) {
@@ -377,14 +372,16 @@ export function alignErrorDiffContext(diff, words, clip) {
   }
   // Provider items may contain multiple lexical words. Keep the whole real item
   // in BOTH audio and text, rather than inventing an internal subword timestamp.
-  while (contextFrom > 0 && timed[contextFrom - 1].sourceIndex === timed[contextFrom].sourceIndex) contextFrom--;
-  while (contextTo < timed.length && timed[contextTo].sourceIndex === timed[contextTo - 1].sourceIndex) contextTo++;
+  const widenToItems = () => {
+    while (contextFrom > 0 && timed[contextFrom - 1].sourceIndex === timed[contextFrom].sourceIndex) contextFrom--;
+    while (contextTo < timed.length && timed[contextTo].sourceIndex === timed[contextTo - 1].sourceIndex) contextTo++;
+  };
+  widenToItems();
   // Add comfort context around the resolved container, not around a guessed
   // timestamp. Clamp to existing ASR evidence; padding never requests more audio.
   contextFrom = Math.max(0, contextFrom - 3);
   contextTo = Math.min(timed.length, contextTo + 3);
-  while (contextFrom > 0 && timed[contextFrom - 1].sourceIndex === timed[contextFrom].sourceIndex) contextFrom--;
-  while (contextTo < timed.length && timed[contextTo].sourceIndex === timed[contextTo - 1].sourceIndex) contextTo++;
+  widenToItems();
   let contextStart = start, contextEnd = end;
   const textWindow = {};
   for (const side of sides) {

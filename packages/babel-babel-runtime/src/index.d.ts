@@ -237,8 +237,7 @@ export declare function parseBabelRoute(input?: string | URL): {
 export declare function createPageBridge(config: {
   commandSource: string;
   eventSource: string;
-  injectScriptPath?: string;
-  injectScriptDataset?: Record<string, string>;
+  injectScriptPath: string;
 }): {
   inject(): void;
   post(type: string, payload?: Record<string, unknown>): void;

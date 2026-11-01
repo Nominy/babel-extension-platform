@@ -88,10 +88,14 @@ function createGate() {
     publish();
   }
 
-  function release(hold, reason) {
-    holds.delete(hold);
+  function recordRelease(hold, reason) {
     diagnostics.last = { stepId: hold.stepId, reason, heldMs: Date.now() - hold.startedAt, commit: hold.commit, releasedAt: Date.now() };
     publish();
+  }
+
+  function release(hold, reason) {
+    holds.delete(hold);
+    recordRelease(hold, reason);
     hold.resolve(hold.response);
   }
 
@@ -197,8 +201,7 @@ function createGate() {
     try {
       const reason = evaluate(hold);
       if (reason) {
-        diagnostics.last = { stepId, reason, heldMs: Date.now() - hold.startedAt, commit: hold.commit, releasedAt: Date.now() };
-        publish();
+        recordRelease(hold, reason);
         return response;
       }
       const promise = new Promise(resolve => { hold.resolve = resolve; });
@@ -210,6 +213,7 @@ function createGate() {
   const navigation = () => { pump(); for (const [key, entry] of definitions) if (entry.routeKey !== route()) definitions.delete(key); };
   const hide = () => { suspended = true; sync(); };
   const show = () => { suspended = false; sync(); };
+  const pageListeners = [['popstate', navigation], ['hashchange', navigation], ['pagehide', hide], ['pageshow', show]];
 
   return {
     acquire(name, ownerEnabled) {
@@ -217,10 +221,7 @@ function createGate() {
       const owner = { enabled: ownerEnabled, diagnostics: { ...diagnostics, enabled: ownerEnabled, effectiveEnabled: enabled } };
       if (!owners.size) {
         suspended = false;
-        window.addEventListener('popstate', navigation);
-        window.addEventListener('hashchange', navigation);
-        window.addEventListener('pagehide', hide);
-        window.addEventListener('pageshow', show);
+        for (const [type, listener] of pageListeners) window.addEventListener(type, listener);
       }
       owners.set(token, owner); sync();
       let disposed = false;
@@ -233,10 +234,7 @@ function createGate() {
           owners.delete(token); sync();
           Object.assign(owner.diagnostics, diagnostics, { enabled: false, effectiveEnabled: enabled });
           if (!owners.size) {
-            window.removeEventListener('popstate', navigation);
-            window.removeEventListener('hashchange', navigation);
-            window.removeEventListener('pagehide', hide);
-            window.removeEventListener('pageshow', show);
+            for (const [type, listener] of pageListeners) window.removeEventListener(type, listener);
           }
         }
       };
