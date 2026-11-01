@@ -488,3 +488,28 @@ test('playback and track capabilities survive UI commits but retire on native so
   assert.equal(currentPlayback.isCurrent(), false, 'same-task root remount is a new capability owner');
   assert.equal(currentTracks.isCurrent(), false);
 });
+
+test('large tasks keep native lane controls and early row drafts beyond 20k Fibers', () => {
+  const model = fixture();
+  model.editor.props.transcriptionChunkProcessedRecordings = [
+    { processedRecordingId: 'a', processedRecordingUrl: '/a.wav', speaker: 1 }
+  ];
+  // Native layout: lanes render before the transcript panel, and every row of a
+  // long, unvirtualized transcript carries its own nested controls.
+  const lane = model.fiber({ track: { id: 'a', label: 'Speaker 1' }, collapsed: false, muted: false,
+    verticalZoom: 20, onToggleCollapse() {}, onToggleMute() {}, onAdjustVerticalZoom() {} });
+  lane.return = model.editor;
+  model.editor.child.sibling = lane;
+  lane.sibling = model.panel;
+  let previous = model.slate;
+  for (let index = 0; index < 1200; index++) {
+    let controls = null;
+    for (let depth = 0; depth < 24; depth++) controls = model.fiber({}, controls);
+    const row = model.fiber({ turn: { id: `row-${index}` } }, controls);
+    row.return = model.transcript;
+    previous.sibling = row;
+    previous = row;
+  }
+  assert.equal(readBabelTrackBindings(model.document)?.tracks[0].id, 'a');
+  assert.equal(readBabelTranscriptBindings(model.document).pendingTextById.turn, 'Pending');
+});

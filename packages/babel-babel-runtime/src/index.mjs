@@ -279,16 +279,19 @@ export function readBabelEditorState(documentRef = document) {
   };
 }
 
+// Long tasks render every row, far beyond any fixed Fiber budget. Walk in
+// document order, so lanes and headers precede the transcript rows.
 function findDescendant(root, matches) {
   const pending = root ? [root] : [];
   const visited = new Set();
-  while (pending.length && visited.size < 20000) {
+  while (pending.length) {
     const fiber = pending.pop();
     if (!fiber || visited.has(fiber)) continue;
     visited.add(fiber);
     if (matches(fiber.memoizedProps)) return fiber;
     // Never cross from the selected component into its own siblings.
-    for (let child = fiber.child; child; child = child.sibling) pending.push(child);
+    if (fiber !== root && fiber.sibling) pending.push(fiber.sibling);
+    if (fiber.child) pending.push(fiber.child);
   }
   return null;
 }
@@ -470,7 +473,8 @@ function pendingNativeText(root, annotations, documentRef) {
   const ownedInputs = inputs?.size ? new Map() : null;
   const pending = [{ fiber: root, turnId: null, turnOwner: null }];
   const visited = new Set();
-  while (pending.length && (inputs?.size || visited.size < 20000)) {
+  // Every row's draft counts: long tasks exceed any fixed Fiber budget.
+  while (pending.length) {
     const { fiber, turnId: inheritedId, turnOwner: inheritedOwner } = pending.pop();
     if (!fiber || visited.has(fiber)) continue;
     visited.add(fiber);
