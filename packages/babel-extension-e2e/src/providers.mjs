@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { feedbackCategories } from './scenarios.mjs';
 
 export const PLACEHOLDER_MODEL = 'e2e-placeholder-v1';
@@ -247,10 +246,11 @@ export async function createProviderGateway(options = {}) {
   };
 }
 
-/** Replace only heavyweight model execution; preserve native decode, DSP, segmentation and offscreen transport. */
-export function browserInferencePlaceholderSource(source) {
-  const requireGold = createRequire(new URL('../../../../../drafting/gold-drafting-extension/package.json', import.meta.url));
-  const ts = requireGold('typescript');
+/**
+ * Replace only heavyweight model execution; preserve native decode, DSP, segmentation and offscreen transport.
+ * `ts` is Gold's own TypeScript, so the parse matches the compiler that builds this source.
+ */
+export function browserInferencePlaceholderSource(source, ts) {
   const file = ts.createSourceFile('local-model-runtime.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   assert(file.parseDiagnostics.length === 0, 'Cannot parse the current browser inference runtime.');
   const replacements = new Map();

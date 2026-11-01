@@ -9,7 +9,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { buildExtensions, linkDependencies, packageDir, repositoryDir, requirePath, runNode } from './build.mjs';
+import { buildExtensions, linkDependencies, packageDir, productDir, productRequire, requirePath, runNode } from './build.mjs';
 import { assertModes, providerEndpoint } from './providers.mjs';
 
 const help = `Babel native editor + actual extension browser E2E (isolated profiles only)
@@ -122,9 +122,8 @@ function importModuleSource(source) {
 }
 
 async function validateBrowserModelDirectory(directory) {
-  const source = path.join(repositoryDir, 'drafting/gold-drafting-extension/src/core/local-model-bundle.ts');
-  const requireGold = createRequire(path.join(repositoryDir, 'drafting/gold-drafting-extension/package.json'));
-  const { build } = await import(pathToFileURL(requireGold.resolve('esbuild')).href);
+  const source = path.join(productDir('gold'), 'src/core/local-model-bundle.ts');
+  const { build } = await import(pathToFileURL(productRequire('gold').resolve('esbuild')).href);
   const result = await build({
     stdin: { contents: `${await readFile(source, 'utf8')}\nexport { validateManifest };`, loader: 'ts',
       resolveDir: path.dirname(source), sourcefile: source },
@@ -315,11 +314,9 @@ export async function cancelNativeExtensionPermission({ profile, displayName, ev
 }
 
 async function productionNanoSessionOptions() {
-  const helperRoot = path.join(repositoryDir, 'babel-helper-extension-repo');
-  const requireHelper = createRequire(path.join(helperRoot, 'package.json'));
-  const typescript = await import(pathToFileURL(requireHelper.resolve('typescript')).href);
+  const typescript = await import(pathToFileURL(productRequire('helper').resolve('typescript')).href);
   const ts = typescript.default ?? typescript;
-  const filename = path.join(helperRoot, 'src/site/page-waveforms.ts');
+  const filename = path.join(productDir('helper'), 'src/site/page-waveforms.ts');
   const source = ts.createSourceFile(filename, await readFile(filename, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const declarations = [];
   const visit = node => {

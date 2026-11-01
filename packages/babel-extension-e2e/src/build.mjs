@@ -1,4 +1,5 @@
 import { access, cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -23,6 +24,9 @@ const products = {
   gold: 'drafting/gold-drafting-extension',
   review: 'reviewer/review-interceptor-extension'
 };
+/** A sibling extension checkout, and module resolution from its own installed dependencies. */
+export const productDir = name => path.join(repositoryDir, products[name]);
+export const productRequire = name => createRequire(path.join(productDir(name), 'package.json'));
 
 export async function requirePath(filename, instruction) {
   try { await access(filename); } catch { throw new Error(`Missing ${filename}. ${instruction}`); }
@@ -77,15 +81,15 @@ async function stageManifest(name, directory) {
 
 export async function buildExtensions({ directory, browserModels = 'placeholder', grader = false }) {
   const output = {};
-  for (const [name, relative] of Object.entries(products)) {
+  for (const name of Object.keys(products)) {
     if (name === 'grader' && !grader) continue;
-    const source = path.join(repositoryDir, relative);
+    const source = productDir(name);
     const work = path.join(directory, 'build', name);
     await copyBuildInputs(source, work);
     if (name === 'gold' && browserModels === 'placeholder') {
       const { browserInferencePlaceholderSource } = await import('./providers.mjs');
       const inference = path.join(work, 'src/core/local-model-runtime.ts');
-      await writeFile(inference, browserInferencePlaceholderSource(await readFile(inference, 'utf8')));
+      await writeFile(inference, browserInferencePlaceholderSource(await readFile(inference, 'utf8'), productRequire('gold')('typescript')));
       // Only the disposable test build accepts these explicitly synthetic graph
       // hashes. Production release identities and verification remain untouched.
       const releaseFile = path.join(work, 'model-release.json');
