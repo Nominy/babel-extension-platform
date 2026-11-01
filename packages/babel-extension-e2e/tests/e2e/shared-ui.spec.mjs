@@ -109,7 +109,7 @@ test.describe('real extension review surfaces', () => {
     await expect(appearance).toBeVisible();
     await expect(appearance).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await page.screenshot({ path: path.join(screenshots, 'helper-appearance.png') });
-    await appearance.getByRole('button', { name: 'Close Website Appearance editor' }).click();
+    await appearance.getByRole('button', { name: 'Close', exact: true }).click();
     const goldLauncher = page.locator('#babel-gold-drafting-magic-button');
     await expect(goldLauncher).toHaveCSS('background-color', 'rgb(245, 240, 255)');
     await expect(goldLauncher).toHaveCSS('color', 'rgb(109, 40, 217)');

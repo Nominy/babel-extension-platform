@@ -200,7 +200,7 @@ test('native API audit: Split vertical partial typing, native-vocabulary autocom
   await ready(page);
   const options = await babel.options('helper');
   await options.locator('[data-role="editor-mode"]').selectOption('split-vertical');
-  await expect(options.locator('[data-role="status"]')).toContainText('ready for your next dashboard refresh');
+  await expect(options.locator('[data-role="status"]')).toContainText('Layout applies after you reload the page');
   await options.close();
   await healthy();
   await page.reload();

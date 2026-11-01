@@ -53,7 +53,7 @@ test('Classic keeps diagnostic indicators and hover details with inline issues h
   await ready(page);
   const options = await babel.options('helper');
   await options.locator('[data-role="editor-mode"]').selectOption('classic');
-  await expect(options.locator('[data-role="status"]')).toContainText('ready for your next dashboard refresh');
+  await expect(options.locator('[data-role="status"]')).toContainText('Layout applies after you reload the page');
   await options.close();
   await page.reload();
   const row = page.locator(CLASSIC_ROW);
@@ -76,7 +76,7 @@ for (const mode of ['classic', 'split-horizontal', 'split-vertical']) {
     await ready(page);
     const options = await babel.options('helper');
     await options.locator('[data-role="editor-mode"]').selectOption(mode);
-    await expect(options.locator('[data-role="status"]')).toContainText('ready for your next dashboard refresh');
+    await expect(options.locator('[data-role="status"]')).toContainText('Layout applies after you reload the page');
 
     await test.step('Error category keeps native rows even with a custom editor registered', async () => {
       // The category, not a particular project name or route, owns this restriction.
