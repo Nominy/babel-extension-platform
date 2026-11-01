@@ -8,9 +8,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { buildExtensions, linkDependencies, packageDir, repositoryDir, requirePath } from './build.mjs';
+import { buildExtensions, linkDependencies, packageDir, repositoryDir, requirePath, runNode } from './build.mjs';
 import { assertModes, providerEndpoint } from './providers.mjs';
 
 const help = `Babel native editor + actual extension browser E2E (isolated profiles only)
@@ -460,18 +459,12 @@ export async function startNetworkFence({ allowedOrigins, events = [] }) {
 }
 
 async function playwright(args, environment = {}) {
-  const require = createRequire(import.meta.url);
-  const cli = require.resolve('@playwright/test/cli');
-  return await new Promise((resolve, reject) => {
-    const env = { ...process.env, ...environment, PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS: '1' };
-    // Only the in-process gateway gets the authorized provider credential, never browser workers or traces.
-    delete env.OPENROUTER_API_KEY;
-    const child = spawn(process.execPath, [cli, 'test', '--config', path.join(packageDir, 'playwright.config.mjs'), ...args], { stdio: 'inherit', env });
-    const interrupt = () => child.kill('SIGTERM');
-    process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
-    child.once('error', reject);
-    child.once('exit', code => { process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt); resolve(code ?? 1); });
-  });
+  const cli = createRequire(import.meta.url).resolve('@playwright/test/cli');
+  const env = { ...process.env, ...environment, PW_EXPERIMENTAL_SERVICE_WORKER_NETWORK_EVENTS: '1' };
+  // Only the in-process gateway gets the authorized provider credential, never browser workers or traces.
+  delete env.OPENROUTER_API_KEY;
+  const { code } = await runNode([cli, 'test', '--config', path.join(packageDir, 'playwright.config.mjs'), ...args], { env });
+  return code ?? 1;
 }
 
 async function run(args = process.argv.slice(2)) {

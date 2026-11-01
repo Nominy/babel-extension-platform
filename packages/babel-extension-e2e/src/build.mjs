@@ -33,13 +33,22 @@ export async function linkDependencies(source, destination) {
   await symlink(source, destination, process.platform === 'win32' ? 'junction' : 'dir');
 }
 
-function compile(directory, args) {
+/** Runs a Node script with inherited stdio. Interrupts stop the child, so the caller's cleanup still runs. */
+export function runNode(args, options = {}) {
   return new Promise((resolve, reject) => {
-    // Invoke the checked-in compiler directly: never a versioning, publishing or unpacked-sync script.
-    const child = spawn(process.execPath, ['esbuild.config.mjs', ...args], { cwd: directory, stdio: 'inherit' });
-    child.once('error', reject);
-    child.once('exit', (code, signal) => code === 0 ? resolve() : reject(new Error(`Extension compiler failed (${code ?? signal}) in ${directory}`)));
+    const child = spawn(process.execPath, args, { stdio: 'inherit', ...options });
+    const interrupt = () => child.kill('SIGTERM');
+    const release = () => { process.removeListener('SIGINT', interrupt); process.removeListener('SIGTERM', interrupt); };
+    process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
+    child.once('error', error => { release(); reject(error); });
+    child.once('exit', (code, signal) => { release(); resolve({ code, signal }); });
   });
+}
+
+async function compile(directory, args) {
+  // Invoke the checked-in compiler directly: never a versioning, publishing or unpacked-sync script.
+  const { code, signal } = await runNode(['esbuild.config.mjs', ...args], { cwd: directory });
+  if (code !== 0) throw new Error(`Extension compiler failed (${code ?? signal}) in ${directory}`);
 }
 
 async function copyBuildInputs(source, destination) {
