@@ -57,7 +57,7 @@ async function compile(directory, args) {
 
 async function copyBuildInputs(source, destination) {
   await mkdir(destination, { recursive: true });
-  for (const name of ['src', 'scripts', 'assets', 'models', 'icons', 'options.html', 'popup.html', 'manifest.json', 'model-release.json', 'package.json', 'tsconfig.json', 'esbuild.config.mjs']) {
+  for (const name of ['src', 'scripts', 'assets', 'models', 'vendor', 'icons', 'options.html', 'popup.html', 'manifest.json', 'model-release.json', 'package.json', 'tsconfig.json', 'esbuild.config.mjs']) {
     try { await access(path.join(source, name)); } catch { continue; }
     await cp(path.join(source, name), path.join(destination, name), { recursive: true });
   }
@@ -90,17 +90,19 @@ export async function buildExtensions({ directory, browserModels = 'placeholder'
       const { browserInferencePlaceholderSource } = await import('./providers.mjs');
       const inference = path.join(work, 'src/core/local-model-runtime.ts');
       await writeFile(inference, browserInferencePlaceholderSource(await readFile(inference, 'utf8'), productRequire('gold')('typescript')));
-      // Only the disposable test build accepts these explicitly synthetic graph
-      // hashes. Production release identities and verification remain untouched.
+      // Only the disposable test build accepts these explicitly synthetic graph and
+      // resource hashes. Production release identities and verification remain untouched.
       const releaseFile = path.join(work, 'model-release.json');
       const release = JSON.parse(await readFile(releaseFile, 'utf8'));
       const fixture = browserModelFixture();
-      release.e2eFixture = true;
-      release.graphs = Object.fromEntries(Object.keys(release.graphs).map(graph => {
-        const file = fixture.manifest.files.find(file => file.path === graph);
-        if (!file) throw new Error(`Missing E2E graph fixture: ${graph}`);
-        return [graph, file.sha256];
+      const fixturePins = pins => Object.fromEntries(Object.keys(pins).map(pinned => {
+        const file = fixture.manifest.files.find(file => file.path === pinned);
+        if (!file) throw new Error(`Missing E2E model fixture: ${pinned}`);
+        return [pinned, file.sha256];
       }));
+      release.e2eFixture = true;
+      release.graphs = fixturePins(release.graphs);
+      release.resources = fixturePins(release.resources);
       await writeFile(releaseFile, JSON.stringify(release, null, 2));
     }
     if (name === 'review') {

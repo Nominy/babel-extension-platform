@@ -265,9 +265,8 @@ export function transcriptionDiff(reference, current) {
 }
 
 export function browserModelFixture(inferenceError = false) {
-  const paths = ['asr/v3_ctc.onnx', 'asr/v3_ctc.yaml', 'punctuation/context.fp16.onnx', 'punctuation/denoise.fp16.onnx',
-    'punctuation/c-denoise.json', 'punctuation/gpu-placement.json', 'punctuation/config.json',
-    'punctuation/tokenizer.json', 'punctuation/tokenizer_config.json', 'punctuation/special_tokens_map.json', 'punctuation/vocab.txt'];
+  // Every released graph and pinned resource, so the fixture tracks the current release's file set.
+  const paths = [...Object.keys(modelRelease.graphs), ...Object.keys(modelRelease.resources)];
   const files = new Map(paths.map((path) => [path, Buffer.from(path.endsWith('.json')
     ? JSON.stringify({ e2eFixture: true, notAnInferenceModel: true, path })
     : `E2E transport fixture only; not an inference model: ${path}\n`)]));
@@ -277,18 +276,30 @@ export function browserModelFixture(inferenceError = false) {
   // remain real. These marked values are test inputs, not numerical model evidence.
   const fixtureEvidence = { id: 'e2e-placeholder-no-numerical-inference', pass: true,
     comparisons: { placeholder: { pass: true, finite: true, maxAbs: 0, rmse: 0 } } };
+  const proof = name => ({ e2eFixture: true, pass: true, exactRows: true, cases: modelRelease.numerics.legacyComparison.totalLanes,
+    reportSha256: createHash('sha256').update(`e2e-placeholder ${name}`).digest('hex') });
+  const { totalLanes, exactLanes, punctuationDifferences } = modelRelease.numerics.legacyComparison;
   return { files, manifest: {
-    schema: modelRelease.bundleSchema, releaseId: modelRelease.id, targetBytes: 1_500_000_000, pass: true,
+    schema: modelRelease.bundleSchema, releaseId: modelRelease.id, targetBytes: modelRelease.bundleTargetBytes, pass: true,
     e2eFixture: true, notAnInferenceModel: true,
     ...(inferenceError ? { negativeFixture: 'invalid-inference-model' } : {}),
     source: {
       asrCheckpointSha256: '02cea9973d0e839f6a3eeca101b83a93f93a066c2da2e3ebfa176d57e61d84d3',
       cDenoiseCheckpointSha256: '0a01c3535fb66627b13f266bc59ab7b95c2aa85f7413a051d1e17294515ded5a',
       baseModelFiles: { 'e2e-placeholder': createHash('sha256').update('not a model').digest('hex') },
+      ensemble: modelRelease.ensemble,
     },
     validation: { numericExport: { e2eFixture: true, pass: true,
       reportSha256: createHash('sha256').update(JSON.stringify(fixtureEvidence)).digest('hex'),
-      limits: { e2eFixture: true }, cases: [fixtureEvidence], asr: [fixtureEvidence] } },
+      limits: { e2eFixture: true }, cases: [fixtureEvidence], asr: [fixtureEvidence] },
+      localEnsemble: { e2eFixture: true, pass: true, schema: 'babel-local-ensemble-browser-fp32-validation-v1',
+        numericalContract: modelRelease.numerics.contract,
+        textParity: proof('textParity'), freshAudio: proof('freshAudio'),
+        browserParity: { ...proof('browserParity'), referenceRuntime: modelRelease.numerics.contract },
+        legacyCudaComparison: { exactRows: false, referenceOnly: true, reportSha256: modelRelease.numerics.legacyReportSha256,
+          totalLanes, exactLanes, punctuationDifferences },
+        eventParity: { pass: true, exactTags: true, tasks: totalLanes / 2, lanes: totalLanes,
+          reportSha256: createHash('sha256').update('e2e-placeholder eventParity').digest('hex') } } },
     totalBytes: records.reduce((n, f) => n + f.bytes, 0), files: records,
   } };
 }
