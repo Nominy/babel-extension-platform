@@ -16,7 +16,8 @@ export const E2E_LOCAL_ASR = Object.freeze({
 const OPENROUTER = 'https://openrouter.ai/api/v1';
 const MAX_OUTPUT_BYTES = 1_048_576;
 const MAX_TOKENS = 4096;
-const KINDS = new Set(['draft', 'broker-transcribe', 'broker-redistribute', 'review', 'review-suggestions', 'local-draft', 'local-transcribe', 'local-queue']);
+const KINDS = new Set(['draft', 'broker-transcribe', 'broker-redistribute', 'review', 'review-suggestions', 'e2e-transcribe', 'e2e-draft']);
+export const SHARED_E2E_PROTOCOL = 'babel-shared-e2e-webgpu-v1';
 const marker = '[E2E placeholder]';
 
 function assert(value, message) {
@@ -31,11 +32,11 @@ function response(body, mode = 'placeholder', status = 200, headers = {}) {
 function summary(rows) {
   return { totalRows: rows.length, rewrittenRows: rows.filter(r => r.status === 'rewritten').length, unchangedRows: rows.filter(r => r.status === 'unchanged').length, failedRows: rows.filter(r => r.status === 'failed').length, anomalyCounts: {} };
 }
-function localRows(body) {
-  const preserved = body.options?.preserveRows;
-  if (preserved?.length) return preserved.map(row => ({ id: row.rowId, lane: row.speakerKey, startSeconds: row.startSeconds, endSeconds: row.endSeconds, text: `${marker} Проверенная тестовая запись.` }));
-  assert(body.tracks?.length === 2, 'Local inference requires exactly two tracks.');
-  return body.tracks.flatMap((track, lane) => [0, 1].map(index => ({ id: `e2e:${body.taskId}:${track.lane}:${index}`, lane: track.lane, startSeconds: lane * 5 + index * 3 + 0.6, endSeconds: lane * 5 + index * 2.5 + 2.4, text: `${marker} Тестовая запись ${lane + 1} ${index + 1}.` })));
+/** Placeholder learned rows of the declared Original lanes (1 or 2), inside the scenario's voiced windows. */
+function learnedRows(body) {
+  assert(Array.isArray(body.tracks) && body.tracks.length >= 1 && body.tracks.length <= 2, 'Shared E2E timing requires one or two Original tracks.');
+  const task = identifier(body.taskId);
+  return body.tracks.flatMap((track, lane) => [0, 1].map(index => ({ id: `e2e-${task}-${lane + 1}-${index + 1}`, lane: track.lane, startSeconds: lane * 5 + index * 3 + 0.6, endSeconds: lane * 5 + index * 2.5 + 2.4, text: `${marker} Тестовая запись ${lane + 1} ${index + 1}.` })));
 }
 function tokensForRows(rows) {
   return rows.flatMap(row => {
@@ -43,6 +44,24 @@ function tokensForRows(rows) {
     const step = (row.endSeconds - row.startSeconds) / words.length;
     return words.map((text, index) => ({ id: `${row.id}:${index}`, text, startSeconds: row.startSeconds + index * step, endSeconds: row.startSeconds + (index + 1) * step }));
   });
+}
+/** LLM row text of each timed learned row: the words its timing segment owns. */
+function llmRowText(timing) {
+  return timing.tracks.flatMap(track => track.segments.map(segment => {
+    const words = track.tokens.filter(token => token.id.startsWith(`${segment.id}:`));
+    return { id: segment.id, lane: track.lane, startSeconds: segment.startSeconds, endSeconds: segment.endSeconds, text: words.map(word => word.text).join(' '), words };
+  }));
+}
+/** Gold's rendering of a preserved interval: a learned row wholly inside renders its LLM text, a partial one the LLM
+ * words whose midpoints fall in [start, end). */
+function renderPreserved(learned, row) {
+  const pieces = learned.filter(candidate => candidate.lane === row.speakerKey).flatMap(candidate => {
+    const inside = candidate.words.filter(word => (word.startSeconds + word.endSeconds) / 2 >= row.startSeconds && (word.startSeconds + word.endSeconds) / 2 < row.endSeconds);
+    if (!inside.length) return [];
+    return [inside.length === candidate.words.length ? candidate.text : inside.map(word => word.text).join(' ')];
+  });
+  assert(pieces.length, `[E2E placeholder] No LLM words fall in preserved row ${row.rowId}.`);
+  return { id: row.rowId, lane: row.speakerKey, startSeconds: row.startSeconds, endSeconds: row.endSeconds, text: pieces.join(' ') };
 }
 
 function placeholder(kind, body) {
@@ -74,12 +93,17 @@ function placeholder(kind, body) {
       return { proposalId: `e2e-proposal-${identifier([cardId, comment])}`, operation: 'create_template', category: card.categories?.[0] ?? 'Word Accuracy', title: `${marker} Точность расшифровки ${card.changeIndex}`, description: `${marker} Сверяйте слова с аудио.`, reportTexts: [`${marker} Проверьте расшифровку.`], reason: `${marker} Детерминированная рекомендация.${comment ? ` ${comment}` : ''}`, sourceCardIds: [cardId], decision: 'pending' };
     }) };
   }
-  if (kind === 'local-draft' || kind === 'local-transcribe') {
-    const rows = localRows(body);
-    const models = { asr: { name: PLACEHOLDER_MODEL }, l2: { name: PLACEHOLDER_MODEL } };
-    if (kind === 'local-draft') return { rows, summary: { taskId: body.taskId, trackCount: body.tracks.length, rowCount: rows.length, provider: PLACEHOLDER_MODEL }, models };
-    const tracks = body.tracks.map(track => ({ lane: track.lane, tokens: tokensForRows(rows.filter(row => row.lane === track.lane)) }));
-    return { taskId: body.taskId, tracks, summary: { taskId: body.taskId, trackCount: tracks.length, tokenCount: tracks.reduce((n, track) => n + track.tokens.length, 0), provider: PLACEHOLDER_MODEL }, models };
+  if (kind === 'e2e-transcribe') {
+    const rows = learnedRows(body);
+    return { tracks: body.tracks.map(track => ({ lane: track.lane, tokens: tokensForRows(rows.filter(row => row.lane === track.lane)) })), provider: PLACEHOLDER_MODEL };
+  }
+  if (kind === 'e2e-draft') {
+    // A render-only draft reuses the task's earlier LLM row text; otherwise the LLM writes it from the timed rows.
+    const learned = body.draftText?.rows ?? llmRowText(body.timing);
+    const preserved = body.options?.preserveRows;
+    const rows = preserved?.length ? preserved.map(row => renderPreserved(learned, row))
+      : learned.map(({ id, lane, startSeconds, endSeconds, text }) => ({ id, lane, startSeconds, endSeconds, text }));
+    return { rows, draftText: { rows: learned }, provider: PLACEHOLDER_MODEL };
   }
   throw new Error(`Unsupported placeholder inference kind: ${kind}`);
 }
@@ -164,8 +188,8 @@ function validateOutput(kind, body) {
   if (kind === 'broker-redistribute') assert(Array.isArray(body.results) && body.results.every(result => result.groupId && (result.ok ? typeof result.review?.acceptDraft === 'boolean' && Array.isArray(result.review.moves) : typeof result.error === 'string')), 'Invalid generated redistribution.');
   if (kind === 'review') assert(Array.isArray(body.llm?.feedback) && body.llm.feedback.every(item => typeof item.category === 'string' && typeof item.note === 'string'), 'Invalid generated review.');
   if (kind === 'review-suggestions') assert(Array.isArray(body.suggestions) && body.suggestions.every(item => ['create_template', 'update_template', 'disable_template'].includes(item.operation) && typeof item.reason === 'string' && Array.isArray(item.sourceCardIds)), 'Invalid generated template suggestions.');
-  if (kind === 'local-draft') assert(Array.isArray(body.rows) && body.rows.length && body.rows.every(row => row.lane && row.text && row.endSeconds > row.startSeconds), 'Invalid local draft response.');
-  if (kind === 'local-transcribe') assert(body.taskId && Array.isArray(body.tracks) && body.tracks.length === 2 && body.tracks.every(track => track.lane && Array.isArray(track.tokens) && track.tokens.every(token => token.text && token.endSeconds > token.startSeconds)), 'Invalid local transcription response.');
+  if (kind === 'e2e-transcribe') assert(Array.isArray(body.tracks) && body.tracks.length >= 1 && body.tracks.length <= 2 && body.tracks.every(track => track.lane && Array.isArray(track.tokens) && track.tokens.length && track.tokens.every(token => typeof token.id === 'string' && /:\d+$/.test(token.id) && token.text && token.endSeconds > token.startSeconds)), 'Invalid shared E2E timing response.');
+  if (kind === 'e2e-draft') assert(Array.isArray(body.rows) && body.rows.length && body.rows.every(row => row.id && row.lane && typeof row.text === 'string' && row.text.trim() && row.endSeconds > row.startSeconds) && Array.isArray(body.draftText?.rows), 'Invalid shared E2E draft response.');
   return body;
 }
 
@@ -197,48 +221,30 @@ export async function createProviderGateway(options = {}) {
     assert(model.architecture?.input_modalities?.includes('audio'), 'Full E2E OpenRouter mode requires an audio-capable model for transcription.');
   }
   if (ai === 'local') {
-    const health = await perform(`${base}/health`, { headers: { Accept: 'application/json', 'X-Babel-Local-Engine': '1' } });
-    assert(health.ok, `Local engine preflight failed (HTTP ${health.status}).`);
-    const status = JSON.parse(await readBounded(health));
-    assert(status.ok === true && status.models && status.device, 'Local engine is not ready: provision configured ASR/punctuation models and runtime/device first.');
+    // The local engine is a shared E2E coordinator: Gold's Remote GPU traffic passes through verbatim.
+    const discovery = await perform(`${base}/v1/e2e/capabilities`, { headers: { Accept: 'application/json' } });
+    assert(discovery.ok, `Local engine preflight failed (HTTP ${discovery.status}).`);
+    const report = JSON.parse(await readBounded(discovery));
+    assert(report.ready === true && report.protocol === SHARED_E2E_PROTOCOL, 'Local engine is not ready: start a shared E2E coordinator with a ready WebGPU worker first.');
   }
+  const PASSTHROUGH_HEADERS = ['accept', 'authorization', 'content-type', 'x-babel-e2e-release', 'x-babel-local-engine', 'x-babel-remote-key', 'x-babel-request-id'];
   return {
-    async request({ kind, body = {}, audioTracks = [], headers = {}, signal }) {
+    /** Local mode only: one shared E2E request forwarded verbatim (owner bearer included) to the configured engine. */
+    async forward({ path, method, headers, body, signal }) {
+      assert(ai === 'local', 'Only --ai=local forwards shared E2E requests.');
+      assert(typeof path === 'string' && path.startsWith('/v1/e2e/'), 'Only shared E2E paths are forwarded to the local engine.');
+      const forwarded = Object.fromEntries(PASSTHROUGH_HEADERS.filter(name => typeof headers[name] === 'string').map(name => [name, headers[name]]));
+      const upstream = await perform(`${base}${path}`, { method, headers: forwarded, body: method === 'GET' || method === 'HEAD' ? undefined : body, signal });
+      const text = await readBounded(upstream, 32 * MAX_OUTPUT_BYTES);
+      let payload;
+      try { payload = text ? JSON.parse(text) : null; } catch { payload = text; }
+      return response(payload, ai, upstream.status, upstream.headers.has('retry-after') ? { 'retry-after': upstream.headers.get('retry-after') } : {});
+    },
+    async request({ kind, body = {}, audioTracks = [], signal }) {
       assert(KINDS.has(kind), `Unknown inference kind: ${kind}`);
       if (signal?.aborted) throw signal.reason ?? new Error('Inference aborted.');
       if (ai === 'placeholder') return response(placeholder(kind, body));
-      if (ai === 'local') {
-        assert(['local-draft', 'local-transcribe', 'local-queue'].includes(kind), `Local L0 does not support ${kind}; no text-provider fallback is permitted.`);
-        const requestHeaders = new Headers({ Accept: 'application/json', 'X-Babel-Local-Engine': '1' });
-        const suppliedHeaders = headers instanceof Headers ? headers : new Headers(Object.entries(headers).filter(([, value]) => value != null));
-        const requestId = suppliedHeaders.get('x-babel-request-id');
-        if (requestId) requestHeaders.set('X-Babel-Request-Id', requestId);
-        let path, method = 'POST', requestBody;
-        if (kind === 'local-queue') {
-          assert(typeof body.requestId === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.requestId), 'Invalid local queue request ID.');
-          path = `/v1/queue/${encodeURIComponent(body.requestId)}`;
-          method = 'GET';
-        } else if (kind === 'local-draft') {
-          assert(body.timing?.tracks?.length === 2 && audioTracks.length === 0, 'Real local drafting requires cached timing and no audio upload.');
-          path = '/v1/draft';
-          requestHeaders.set('Content-Type', 'application/json');
-          requestBody = JSON.stringify({ timing: body.timing, options: body.options });
-        } else {
-          assert(body.tracks?.length === 2 && audioTracks.length === 2, 'Real local transcription requires two uploaded mono WAV tracks.');
-          requestBody = new FormData();
-          requestBody.append('payload', JSON.stringify(body));
-          for (const track of audioTracks) {
-            assert(body.tracks.some(spec => spec.fieldName === track.fieldName), 'Uploaded audio field is absent from local track specs.');
-            requestBody.append(track.fieldName, track.blob, track.filename ?? `${track.fieldName}.wav`);
-          }
-          path = '/v1/transcribe';
-        }
-        const upstream = await perform(`${base}${path}`, { method, headers: requestHeaders, body: requestBody, signal });
-        const payload = JSON.parse(await readBounded(upstream));
-        if (upstream.ok && kind !== 'local-queue') validateOutput(kind, payload);
-        return response(payload, ai, upstream.status, upstream.headers.has('retry-after') ? { 'retry-after': upstream.headers.get('retry-after') } : {});
-      }
-      assert(kind !== 'local-queue', 'OpenRouter has no local-engine queue API.');
+      assert(ai !== 'local', `Local engine mode serves only the shared E2E passthrough; ${kind} has no local engine and no text-provider fallback is permitted.`);
       const example = placeholder(kind, body);
       const content = [{ type: 'text', text: `Perform the requested Babel ${kind} operation on the input. Return JSON only matching this response shape, using actual inferred content, never the example/test marker. Preserve all supplied identifiers and transcript words unless correcting a draft. Do not invent audio evidence. Response shape: ${JSON.stringify(example)}\nInput: ${JSON.stringify(withoutCredentials(body))}` }];
       assert(audioTracks.length <= 2, 'E2E inference accepts at most two audio tracks.');

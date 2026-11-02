@@ -114,6 +114,9 @@ export function createScenario(name = 'baseline', overrides = {}, baseURL = '') 
     feedbackDraft: { formStepResponseId: 'e2e-feedback-response', inputResponses: [], updatedAt: FIXED_TIME },
     feedbackReceived: { inputResponses: feedbackCategories.flatMap(([key]) => [{ formInputId: `input-${key}`, value: '2' }, { formInputId: `input-${key}-comment`, value: '[E2E fixture] Проверено на синтетической записи.' }]), updatedAt: FIXED_TIME },
     controls: { procedures: {}, routes: {}, queue: { queuedMs: 150, runningMs: 300 } },
+    // Gold's Remote GPU (shared E2E): `ready` false = no ready worker (discovery 503), `drafting` false = no LLM drafting
+    // capacity (503 no-llm-drafting-capacity), `release` = another served, timing-only release (Gold's pin answers 426).
+    remoteGpu: { ready: true, drafting: true, release: null },
     calls: [], events: [], submitted: false, submissions: [], claimed: false, skipped: false, dropped: false, revision: 0,
     sessions: {}, draftSessions: {}, queue: {}, analytics: [],
   };

@@ -7,6 +7,7 @@ const WHOLE = 'Does the highlight capture the whole error?';
 const MEANING = 'Did this error change the meaning?';
 const GUIDE = '# Synthetic error-labeling policy\nJudge only the highlighted error. Independent context discrepancies do not make it incomplete.\nNotes are optional and remain manual.';
 const HUMAN = 'Human transcript wrong?';
+const initialFill = page => page.getByRole('button', { name: 'Initial fill', exact: true });
 const prefix = 'сначала мы решили обсудить новый фильм после вечера потом он сказал что этот актёр всегда был'.split(' ');
 const suffix = 'из-за своих проблем но при этом очень хорошо сыграл роль и нам всем понравилась эта история'.split(' ');
 const human = [...prefix, 'недовольный', ...suffix].join(' ');
@@ -18,15 +19,15 @@ const MODEL_STATUS = '[data-role="local-model-status"]';
 test.use({ extensions: ['helper', 'gold'], scenario: 'empty' });
 
 // Gold aligns error tasks with local GigaAM only (Gold df437c3: no cloud transcription fallback),
-// which requires the verified bundle to have passed its Options audio test. The placeholder ASR then
+// which requires the installed bundle to have passed its Options audio test. The placeholder ASR then
 // answers each alignment call with the next scripted word list (clip-relative seconds), as a provider mock would.
 async function installTestedLocalAsr(babel, page, responses) {
-  await babel.setExtensionSettings('gold', { mode: 'advanced', localModelsEnabled: false });
+  await babel.setExtensionSettings('gold', { executionLocation: 'local' });
   const options = await babel.options('gold');
   await options.locator('[data-role="local-model-download"]').click();
-  await expect(options.locator(MODEL_STATUS)).toContainText('Installation complete and verified', { timeout: 120_000 });
+  await expect(options.locator(MODEL_STATUS)).toContainText('Download complete. Run a test before use.', { timeout: 120_000 });
   await options.locator('[data-role="local-model-supplied-test"]').click();
-  await expect(options.locator(MODEL_STATUS)).toContainText('Test succeeded', { timeout: 120_000 });
+  await expect(options.locator(MODEL_STATUS)).toContainText('Test passed', { timeout: 120_000 });
   await options.evaluate(async ({ names, responses }) => {
     const cache = await caches.open(names.cache);
     await cache.put(names.script, new Response(JSON.stringify(responses.map(words =>
@@ -52,7 +53,7 @@ async function localAsrCalls(babel, page) {
 
 async function settledPhase(page, phase) {
   await expect.poll(() => page.evaluate(() => JSON.parse(document.documentElement.getAttribute('data-babel-error-task-state') || 'null')?.phase)).toBe(phase);
-  await expect(page.getByRole('button', { name: 'Initial fill questionnaire', exact: true }).locator('.bgd-spinner')).toBeHidden();
+  await expect(initialFill(page).locator('.bgd-spinner')).toBeHidden();
 }
 
 async function loadError(page, babel, id, change = {}) {
@@ -105,7 +106,7 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     await route.abort();
   });
   await installTestedLocalAsr(babel, page, [words, words]);
-  await babel.setExtensionSettings('gold', { mode: 'simple', openRouterApiKey: 'e2e-placeholder-not-a-secret' });
+  await babel.setExtensionSettings('gold', { openRouterApiKey: 'e2e-placeholder-not-a-secret' });
   try {
     await loadError(page, babel, 'error-one');
     const firstAlign = await localAsrCalls(babel, page);
@@ -128,18 +129,18 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     await page.getByRole('button', { name: 'Pause all tracks', exact: true }).click();
 
     await babel.control({ procedures: { [LABEL]: { response: { success: true } },
-      'project.getProjectStyleGuide': { error: { status: 503, message: 'Synthetic guide unavailable' }, times: 1 } } });
-    await page.getByRole('button', { name: 'Initial fill questionnaire', exact: true }).click();
+      'project.listProjectDocuments': { error: { status: 503, message: 'Synthetic guide unavailable' }, times: 1 } } });
+    await initialFill(page).click();
     await settledPhase(page, 'error');
     expect(requests.draft).toHaveLength(0);
     await expect(page.getByRole('group', { name: WHOLE, exact: true }).getByRole('button', { name: 'No', exact: true })).toHaveAttribute('aria-pressed', 'false');
-    await page.getByRole('button', { name: 'Initial fill questionnaire', exact: true }).click();
+    await initialFill(page).click();
     await settledPhase(page, 'filled');
     await expect(page.getByRole('group', { name: WHOLE, exact: true }).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('group', { name: MEANING, exact: true }).getByRole('button', { name: 'Yes', exact: true }).click();
     await page.locator('input[name="notes"]').fill('Keep my manual notes');
     await page.locator('input[name="otherIssues"]').fill('Keep my manual issue');
-    await page.getByRole('button', { name: 'Initial fill questionnaire', exact: true }).click();
+    await initialFill(page).click();
     await settledPhase(page, 'filled');
     await expect(page.getByRole('group', { name: MEANING, exact: true }).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('group', { name: HUMAN, exact: true }).getByRole('button', { name: 'No', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -171,7 +172,7 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     await loadError(page, babel, 'error-two');
     await page.getByRole('group', { name: WHOLE, exact: true }).getByRole('button', { name: 'Yes', exact: true }).click();
     holdDraft = Promise.withResolvers();
-    await page.getByRole('button', { name: 'Initial fill questionnaire', exact: true }).click();
+    await initialFill(page).click();
     await expect.poll(() => requests.draft.length).toBe(2);
     await page.locator('input[name="notes"]').fill('Edited during provider request');
     holdDraft.resolve(); holdDraft = null;
@@ -179,7 +180,7 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     await expect(page.locator('input[name="notes"]')).toHaveValue('Edited during provider request');
     await expect(page.getByRole('group', { name: HUMAN, exact: true }).getByRole('button', { name: 'No', exact: true })).toHaveAttribute('aria-pressed', 'false');
     expect((await babel.state()).calls.filter(call => call.procedure === LABEL)).toHaveLength(0);
-    await page.getByRole('button', { name: 'Initial fill questionnaire', exact: true }).click();
+    await initialFill(page).click();
     await settledPhase(page, 'filled');
     expect(requests.draft).toHaveLength(2); // Reuse the paid result after the manual edit; no second dispatch.
     await expect(page.locator('input[name="notes"]')).toHaveValue('Edited during provider request');
@@ -190,7 +191,8 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     await ready(page);
     await expect(page.getByRole('button', { name: 'Gold Draft', exact: true })).toBeVisible();
     await expect(page.locator('[data-babel-error-focus]')).toHaveCount(0);
-    expect(await localAsrCalls(babel, page)).toHaveLength(2);
+    // A normal task's automatic local timestamps decode whole lanes; error-task alignment clips stay at most 10 s.
+    expect((await localAsrCalls(babel, page)).filter(call => call.durationSeconds <= 10)).toHaveLength(2);
     expect(requests.draft).toHaveLength(2);
     expect(requests.unexpected).toEqual([]);
   } finally { holdDraft?.resolve(); }
@@ -220,7 +222,7 @@ test('error-task deletion shares three-word-padded text, model audio, playback a
     await route.abort();
   });
   await installTestedLocalAsr(babel, page, [before, containing]);
-  await babel.setExtensionSettings('gold', { mode: 'simple', openRouterApiKey: 'e2e-placeholder-not-a-secret' });
+  await babel.setExtensionSettings('gold', { openRouterApiKey: 'e2e-placeholder-not-a-secret' });
   await loadError(page, babel, 'minimal-deletion', { diffType: 'deletion',
     humanNormalizedText: h, humanNormalizedSpanStart: at, humanNormalizedSpanEnd: at + 1,
     machineNormalizedText: m, machineNormalizedSpanStart: at, machineNormalizedSpanEnd: at });
@@ -254,7 +256,7 @@ test('error-task deletion shares three-word-padded text, model audio, playback a
   }, { timeout: 6_000, intervals: [50, 50, 100] }).toBe(true);
   await expect.poll(centeringError).toBeLessThan(3);
   await page.getByRole('button', { name: 'Pause all tracks', exact: true }).click();
-  await page.getByRole('button', { name: 'Initial fill questionnaire', exact: true }).click();
+  await initialFill(page).click();
   await settledPhase(page, 'filled');
   await expect.poll(centeringError).toBeLessThan(3);
   expect(requests.draft).toHaveLength(1);

@@ -21,8 +21,8 @@ Usage: npm run e2e -- [runner options] [Playwright test filters/options]
   --grader                       Include the optional local Review Grader addon and its tests
   --ai=placeholder|openrouter|local  Heavy server inference (default placeholder)
   --openrouter-model=ID           Required with --ai=openrouter; OPENROUTER_API_KEY required
-  --local-engine-url=URL          Required with --ai=local; existing /v1 engine only
-                                 local selects ASR-compatible journeys; no LLM fallback
+  --local-engine-url=URL          Required with --ai=local; a ready shared E2E coordinator
+                                 local passes Remote GPU (/v1/e2e/*) through and selects @local-engine journeys
   --browser-models=placeholder|real  Gold offscreen ONNX inference (default placeholder)
                                  real requires BABEL_E2E_BROWSER_MODEL_DIR manifest/weights
                                  and sample-russian-15s.wav (mono PCM16, at most 15 seconds)
@@ -479,7 +479,7 @@ async function run(args = process.argv.slice(2)) {
   if (options.help) { console.log(help); return 0; }
   const capabilityTags = getCapabilityTags(options);
   const modeEnvironment = { BABEL_E2E_MODE_OPTIONS: JSON.stringify({ ai: options.ai, browserModels: options.browserModels, nano: options.nano, speechFixtures: Boolean(options.speechFixtures), grader: Boolean(options.grader) }) };
-  if (capabilityTags.length) console.log(`Babel E2E local engine is ASR-only. Selected capability union: ${capabilityTags.join(' | ')}. User file/grep filters intersect this scope; no LLM fallback.`);
+  if (capabilityTags.length) console.log(`Babel E2E local engine serves only Gold's Remote GPU (shared E2E passthrough). Selected capability union: ${capabilityTags.join(' | ')}. User file/grep filters intersect this scope; no text-provider fallback.`);
   if (options.list) return playwright(playwrightArgs, modeEnvironment);
   if (capabilityTags.length && await playwright([...playwrightArgs, '--list'], modeEnvironment) !== 0) {
     throw new Error(`No runnable tests or discovery failed for ${capabilityTags.join(' | ')} intersected with the supplied filters. See discovery output above.`);
@@ -499,6 +499,8 @@ async function run(args = process.argv.slice(2)) {
     const { startScenarioServer } = await import('./server.mjs');
     api = await startScenarioServer({
       ...options, port: 0,
+      // Gold's Remote GPU serves the model release this lineup's Gold build pins.
+      goldRelease: JSON.parse(await readFile(path.join(extensions.gold.directory, 'model-release.json'), 'utf8')),
       assertBrowserModels: () => validateBrowserModelDirectory(options.browserModelDir),
       assertNano: () => {
         if (nanoCapability !== 'available') throw new Error('Real Nano preflight did not succeed.');

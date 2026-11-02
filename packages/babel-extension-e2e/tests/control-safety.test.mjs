@@ -4,7 +4,6 @@ import test from 'node:test';
 import { startScenarioServer } from '../src/server.mjs';
 import { createHash } from 'node:crypto';
 import { makeWav, transcriptionDiff } from '../src/scenarios.mjs';
-import { wavInfo } from '../fixture-data/speech-fixtures.mjs';
 
 function rawRequest(baseURL, target, body, origin) {
   const url = new URL(baseURL);
@@ -203,61 +202,157 @@ test('enhancement fixture verifies Original bytes, returns same-clock PCM and pr
   assert.equal(state.includes(owner), false);
 });
 
-test('cached L0 transcriptions never regress or forge queue state', async (t) => {
-  const server = await startScenarioServer();
+const hex = (digit) => digit.repeat(64);
+const goldRelease = {
+  id: 'e2e-test-release-r1',
+  e2e: { checkpointSha256: hex('1'), graphSha256: hex('2'), sidecarSha256: hex('3'), frontendSha256: hex('4'), segmentationSha256: hex('5') },
+  resources: { 'e2e/text-decoder.json': hex('6'), 'lfm3/decoder_q8f16.onnx': hex('7'), 'lfm3/decoder_q8f16.onnx_data': hex('8'),
+    'lfm3/lfm3-text.json': hex('9'), 'lfm3/lfm3-vocab.bin': hex('a') }
+};
+async function sharedE2EServer(t) {
+  const server = await startScenarioServer({ goldRelease });
   t.after(() => server.close());
   await rawRequest(server.url, '/__e2e__/control', { queue: { queuedMs: 1, runningMs: 1 } });
-  const audio = { duration: 1, sampleRate: 16000, voicedWindows: { 'speaker-1': [[0, 1]], 'speaker-2': [[0, 1]] } };
-  const owner = `Bearer ${'t'.repeat(32)}`;
-  const transcribe = (requestId, authorization = owner) => {
-    const form = new FormData();
-    form.append('payload', JSON.stringify({ taskId: 'cached-task', tracks: [1, 2].map(speaker => ({ lane: `speaker-${speaker}`, fieldName: `audio:${speaker}` })) }));
-    for (const speaker of [1, 2]) form.append(`audio:${speaker}`, new Blob([makeWav(speaker, audio)], { type: 'audio/wav' }), `${speaker}.wav`);
-    return fetch(`${server.url}/v1/transcribe`, { method: 'POST', body: form,
-      headers: { Authorization: authorization, 'X-Babel-Local-Engine': '1', 'X-Babel-Request-Id': requestId } });
+  const audio = { duration: 12, sampleRate: 16000, voicedWindows: { 'speaker-1': [[0.6, 4.9]], 'speaker-2': [[5.6, 9.9]] } };
+  const wavs = [1, 2].map(speaker => makeWav(speaker, audio));
+  const owner = `Bearer ${'o'.repeat(43)}`;
+  const headers = (extra = {}) => ({ 'X-Babel-E2E-Release': goldRelease.id, Authorization: owner, ...extra });
+  const form = (payload, audios = wavs) => {
+    const body = new FormData();
+    body.append('payload', JSON.stringify(payload));
+    audios.forEach((bytes, index) => body.append(`audio:${index + 1}`, new Blob([bytes], { type: 'audio/wav' }), `audio-${index + 1}.wav`));
+    return body;
   };
-  const queue = async requestId => {
-    const response = await fetch(`${server.url}/v1/queue/${requestId}`);
-    return response.ok ? (await response.json()).status : response.status;
+  const tracks = [1, 2].map(speaker => ({ lane: `speaker-${speaker}`, fieldName: `audio:${speaker}` }));
+  const call = async (path, init = {}) => {
+    const response = await fetch(`${server.url}${path}`, init);
+    return { status: response.status, body: await response.json() };
   };
-  assert.equal((await transcribe('first')).status, 200);
-  assert.equal(await queue('first'), 'completed');
-  assert.equal((await transcribe('first')).status, 200);
-  assert.equal(await queue('first'), 'completed');
-  assert.equal((await transcribe('second')).status, 200);
-  assert.equal(await queue('second'), 'completed');
-  // Gold's L0 client drops queue responses whose requestId differs from the polled one.
-  assert.equal((await (await fetch(`${server.url}/v1/queue/second`)).json()).requestId, 'second');
-  assert.equal((await transcribe('first', `Bearer ${'x'.repeat(32)}`)).status, 403);
-  assert.equal((await transcribe('forged', `Bearer ${'x'.repeat(32)}`)).status, 403);
-  assert.equal(await queue('first'), 'completed');
-  assert.equal(await queue('forged'), 404);
+  return {
+    server, wavs, owner, headers, form, tracks, call,
+    transcribe: (requestId, init = {}) => call('/v1/e2e/transcribe', { method: 'POST', body: form({ taskId: 'task-1', tracks }),
+      ...init, headers: { 'X-Babel-Request-Id': requestId, ...headers(), ...init.headers } }),
+    draft: (body, init = {}) => call('/v1/e2e/draft', { method: 'POST', body: JSON.stringify(body), ...init,
+      headers: { 'Content-Type': 'application/json', ...headers(), ...init.headers } })
+  };
+}
+
+test('shared E2E discovery reports the served release with per-operation readiness and negotiates pins', async (t) => {
+  const { server, call, headers } = await sharedE2EServer(t);
+  const discovery = await call('/v1/e2e/capabilities', { headers: { 'X-Babel-E2E-Release': goldRelease.id } });
+  assert.equal(discovery.status, 200);
+  assert.deepEqual({ ...discovery.body, operations: undefined, releases: undefined }, {
+    ready: true, protocol: 'babel-shared-e2e-webgpu-v1', release: goldRelease.id, provider: 'webgpu', audio: 'original',
+    neuralCpuFallback: false, llm: false, e2e: goldRelease.e2e, operations: undefined, releases: undefined });
+  assert.deepEqual(discovery.body.operations['e2e-transcribe'], { ready: true, llm: false });
+  assert.equal(discovery.body.operations['e2e-draft'].ready, true);
+  assert.equal(discovery.body.operations['e2e-draft'].llm, true);
+  assert.equal(discovery.body.operations['e2e-draft'].textDecoder.textDecoderSha256, hex('6'));
+  assert.equal((await call('/v1/e2e/capabilities')).status, 200);
+  assert.equal((await call('/v1/e2e/capabilities', { headers: { 'X-Babel-E2E-Release': 'another-release' } })).status, 426);
+
+  await rawRequest(server.url, '/__e2e__/control', { remoteGpu: { drafting: false } });
+  assert.equal((await call('/v1/e2e/capabilities', { headers: headers() })).body.operations['e2e-draft'].ready, false);
+  await rawRequest(server.url, '/__e2e__/control', { remoteGpu: { drafting: true, release: 'older-release-r0' } });
+  const older = await call('/v1/e2e/capabilities', { headers: { 'X-Babel-E2E-Release': goldRelease.id } });
+  assert.equal(older.status, 426);
+  const unpinned = await call('/v1/e2e/capabilities');
+  assert.equal(unpinned.body.release, 'older-release-r0');
+  assert.deepEqual(unpinned.body.operations['e2e-draft'], { ready: false, llm: true });
+  await rawRequest(server.url, '/__e2e__/control', { remoteGpu: { release: null, ready: false } });
+  assert.equal((await call('/v1/e2e/capabilities', { headers: headers() })).status, 503);
+  assert.equal((await rawRequest(server.url, '/__e2e__/control', { remoteGpu: { ready: 'no' } })).status, 400);
+  const unconfigured = await startScenarioServer();
+  t.after(() => unconfigured.close());
+  assert.equal((await fetch(`${unconfigured.url}/v1/e2e/capabilities`)).status, 503);
 });
 
-test('L0 accepts any mono WAV the speech fixtures accept, including chunks before fmt', async (t) => {
-  const server = await startScenarioServer();
-  t.after(() => server.close());
-  await rawRequest(server.url, '/__e2e__/control', { queue: { queuedMs: 1, runningMs: 1 } });
-  const audio = { duration: 1, sampleRate: 16000, voicedWindows: { 'speaker-1': [[0, 1]], 'speaker-2': [[0, 1]] } };
-  // A spec-valid RIFF: a JUNK chunk precedes fmt, so the channel count is not at byte 22.
-  const withLeadingChunk = (bytes) => {
-    const junk = Buffer.alloc(12);
-    junk.write('JUNK', 0); junk.writeUInt32LE(4, 4);
-    const wav = Buffer.concat([bytes.subarray(0, 12), junk, bytes.subarray(12)]);
-    wav.writeUInt32LE(wav.length - 8, 4);
-    return wav;
-  };
-  const transcribe = (wavs) => {
-    const form = new FormData();
-    form.append('payload', JSON.stringify({ taskId: 'junk-task', tracks: [1, 2].map(speaker => ({ lane: `speaker-${speaker}`, fieldName: `audio:${speaker}` })) }));
-    wavs.forEach((bytes, index) => form.append(`audio:${index + 1}`, new Blob([bytes], { type: 'audio/wav' }), `${index + 1}.wav`));
-    return fetch(`${server.url}/v1/transcribe`, { method: 'POST', body: form,
-      headers: { Authorization: `Bearer ${'j'.repeat(32)}`, 'X-Babel-Local-Engine': '1', 'X-Babel-Request-Id': 'junk' } });
-  };
-  const mono = [1, 2].map(speaker => withLeadingChunk(makeWav(speaker, audio)));
-  assert.equal(wavInfo(mono[0]).sampleRate, audio.sampleRate);
-  assert.equal((await transcribe(mono)).status, 200);
-  const stereo = mono.map(bytes => Buffer.from(bytes));
-  for (const bytes of stereo) bytes.writeUInt16LE(2, 12 + 12 + 8 + 2);
-  assert.equal((await transcribe(stereo)).status, 400);
+test('shared E2E timing is owner-bound CTC timing with queue polling, caching and Gold provenance', async (t) => {
+  const { transcribe, call, headers, form, tracks, wavs } = await sharedE2EServer(t);
+  const pin = { 'X-Babel-E2E-Release': goldRelease.id };
+  assert.equal((await transcribe('denied', { headers: { Authorization: `Bearer ${'s'.repeat(32)}` } })).status, 401);
+  assert.equal((await transcribe('unpinned', { headers: { 'X-Babel-E2E-Release': 'other' } })).status, 426);
+  const timed = await transcribe('first');
+  assert.equal(timed.status, 200);
+  assert.equal(timed.body.accessToken, 'o'.repeat(43));
+  assert.deepEqual(timed.body.tracks.map(track => track.lane), ['speaker-1', 'speaker-2']);
+  for (const track of timed.body.tracks) {
+    assert.match(track.pcmSha256, /^[0-9a-f]{64}$/);
+    assert.equal(track.sampleRate, 16000);
+    assert.ok(track.segments.length > 0 && track.tokens.length > 0);
+    for (const segment of track.segments) assert.equal(segment.startSeconds, segment.startSample / segment.sampleRate);
+  }
+  assert.equal(timed.body.models.release, goldRelease.id);
+  assert.deepEqual(timed.body.models.execution.provider, 'webgpu');
+  assert.equal(timed.body.models.execution.observedNeuralCpuFallback, false);
+  assert.deepEqual([timed.body.models.e2e.audio, timed.body.models.e2e.llm], ['original', false]);
+  const queue = (id, authorization = headers().Authorization) => call(`/v1/e2e/queue/${id}`, { headers: { ...pin, Authorization: authorization } });
+  assert.deepEqual((await queue('first')).body, { requestId: 'first', status: 'completed', position: 0, queuedCount: 0 });
+  assert.equal((await queue('first', `Bearer ${'x'.repeat(43)}`)).status, 404);
+  assert.equal((await call('/v1/e2e/queue/first', { headers: { Authorization: headers().Authorization } })).status, 426);
+  assert.equal((await queue('first', 'Bearer short')).status, 401);
+  // The same Original input is answered from the owner's cache; different Original input of the task is refused.
+  assert.deepEqual((await transcribe('again')).body, timed.body);
+  assert.equal((await transcribe('changed', { body: form({ taskId: 'task-1', tracks }, [wavs[1], wavs[0]]) })).status, 409);
+  const lookup = await call('/v1/e2e/timing/lookup', { method: 'POST', body: JSON.stringify({ taskId: 'task-1' }), headers: { 'Content-Type': 'application/json', ...headers() } });
+  assert.equal(lookup.status, 200);
+  assert.equal(lookup.body.accessToken, undefined);
+  assert.deepEqual(lookup.body.tracks, timed.body.tracks);
+  assert.equal((await call('/v1/e2e/timing/lookup', { method: 'POST', body: JSON.stringify({ taskId: 'task-1' }),
+    headers: { 'Content-Type': 'application/json', ...headers(), Authorization: `Bearer ${'x'.repeat(43)}` } })).status, 404);
+  // One Original lane is a timing input too (the missing peer is never fabricated).
+  const single = await transcribe('single', { body: form({ taskId: 'task-2', tracks: tracks.slice(0, 1) }, wavs.slice(0, 1)) });
+  assert.equal(single.status, 200);
+  assert.deepEqual(single.body.tracks.map(track => track.lane), ['speaker-1']);
+  assert.equal((await transcribe('undeclared', { body: form({ taskId: 'task-3', tracks: tracks.slice(0, 1) }) })).status, 422);
+  const stereo = Buffer.from(wavs[0]); stereo.writeUInt16LE(2, 22);
+  assert.equal((await transcribe('stereo', { body: form({ taskId: 'task-4', tracks }, [stereo, wavs[1]]) })).status, 422);
+});
+
+test('shared E2E drafting is LLM-only: 428 until Original audio is re-sent, then render-only rows from cached LLM text', async (t) => {
+  const { server, transcribe, draft, call, headers, form, tracks, wavs } = await sharedE2EServer(t);
+  assert.equal((await draft({ taskId: 'task-1', text: 'llm' })).status, 404);
+  assert.equal((await transcribe('timing')).status, 200);
+  const ctc = await draft({ taskId: 'task-1' });
+  assert.deepEqual([ctc.status, ctc.body.code], [426, 'llm-drafting-required']);
+  const first = await draft({ taskId: 'task-1', text: 'llm' });
+  assert.deepEqual([first.status, first.body.code], [428, 'original-audio-required']);
+  const multipart = (payload, audios = wavs) => call('/v1/e2e/draft', { method: 'POST', body: form(payload, audios), headers: headers() });
+  assert.equal((await multipart({ taskId: 'task-1', text: 'llm', tracks: [...tracks].reverse() }, [...wavs].reverse())).status, 409);
+  const drafted = await multipart({ taskId: 'task-1', text: 'llm', tracks });
+  assert.equal(drafted.status, 200);
+  assert.equal(drafted.body.rows.length, 4);
+  assert.ok(drafted.body.rows.every(row => row.text.includes('[E2E placeholder]') && row.endSeconds > row.startSeconds));
+  assert.deepEqual([drafted.body.models.release, drafted.body.models.e2e.llm, drafted.body.models.e2e.audio], [goldRelease.id, true, 'original']);
+  assert.equal(drafted.body.models.execution.observedNeuralCpuFallback, false);
+  assert.ok(drafted.body.models.execution.textDecoder.runs > 0);
+  // Later drafts of the task render its LLM row text without audio; a preserved interval renders its LLM words.
+  const again = await draft({ taskId: 'task-1', text: 'llm' });
+  assert.deepEqual(again.body.rows, drafted.body.rows);
+  assert.equal(again.body.models.execution.textDecoder.runs, 0);
+  const row = drafted.body.rows[0];
+  const segment = await draft({ taskId: 'task-1', text: 'llm', options: { preserveRows: [{ rowId: 'native-row', speakerKey: row.lane,
+    startSeconds: row.startSeconds - 0.1, endSeconds: row.endSeconds + 0.1, text: '', index: 0 }] } });
+  assert.deepEqual(segment.body.rows, [{ id: 'native-row', lane: row.lane, startSeconds: row.startSeconds - 0.1, endSeconds: row.endSeconds + 0.1, text: row.text }]);
+  assert.equal((await draft({ taskId: 'task-1', text: 'llm', options: { preserveRows: [{ rowId: 'x', speakerKey: 'speaker-9', startSeconds: 0, endSeconds: 1 }] } })).status, 422);
+  assert.equal((await draft({ taskId: 'task-1', text: 'llm', tracks })).status, 422);
+  await rawRequest(server.url, '/__e2e__/control', { remoteGpu: { drafting: false } });
+  const busy = await draft({ taskId: 'task-1', text: 'llm' });
+  assert.deepEqual([busy.status, busy.body.code], [503, 'no-llm-drafting-capacity']);
+  const state = JSON.parse((await rawRequest(server.url, '/__e2e__/state')).body);
+  assert.equal(state.calls.at(-1).error.code, 'no-llm-drafting-capacity');
+  assert.equal(JSON.stringify(state).includes('o'.repeat(43)), false);
+});
+
+test('shared E2E holds release only the selected inference response', async (t) => {
+  const { server, transcribe } = await sharedE2EServer(t);
+  await rawRequest(server.url, '/__e2e__/control', { routes: { '/v1/e2e/transcribe': { holdResponse: 'timing-hold', times: 1 } } });
+  const pending = transcribe('held');
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const state = JSON.parse((await rawRequest(server.url, '/__e2e__/state')).body);
+    if (state.events.some(event => event.type === 'response-held')) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal((await rawRequest(server.url, '/__e2e__/control', { release: { 'timing-hold': true } })).status, 200);
+  assert.equal((await pending).status, 200);
 });

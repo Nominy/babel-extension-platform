@@ -129,6 +129,22 @@ Chromium's action popup is not exposed as a Playwright Page target, so this chec
 loads the same extension popup document in an inactive tab while retaining the
 Babel tab as the active native target. No third-party replacement package is used.
 
+Gold's Remote GPU is the scenario server's shared E2E surface (`/v1/e2e/*`),
+the coordinator protocol of `drafting/l0-draft-engine` (`e2e_swarm.py`):
+discovery reports per-operation readiness for the release the lineup's Gold
+build pins (`X-Babel-E2E-Release`; another pin answers 426); timing takes the
+declared Original WAVs under the owner's bearer, answers CTC timing with its
+owner-only `/v1/e2e/queue/:id` record and caches it per owner; drafting is LLM
+row text only (`text: "llm"`), answering 428 `original-audio-required` until
+the task's Original audio is re-sent once and rendering later drafts and
+preserved rows from that cached LLM text. Results carry the provenance Gold
+validates (release, WebGPU without CPU fallback, Original audio, `llm`) and
+are marked `e2eFixture`. Scenario `remoteGpu` (reset overrides or live
+`control({ remoteGpu })`) switches `ready` (no ready worker: 503),
+`drafting` (no LLM capacity: 503 `no-llm-drafting-capacity`) and `release`
+(another, timing-only release). Route controls (`delayMs`, `error`,
+`holdResponse`, `queuedMs`/`runningMs`) apply per path.
+
 Normal runs use pinned recreation data, not a local capture checkout. After intentionally updating the recovered source, run `npm run snapshot:refresh --workspace @nominy/babel-extension-e2e`, then `npm run e2e:install:recreation`.
 
 The active fixture is the 2026-10-24 captured editor, module `72857`, with
@@ -158,7 +174,7 @@ Defaults use placeholder inference and require no paid provider. Real modes requ
 # Requires OPENROUTER_API_KEY; may incur charges.
 npm run e2e -- --ai=openrouter --openrouter-model=PROVIDER/MODEL --speech-fixtures=/path/to/speech
 
-# Start and provision a real /v1 ASR engine first; selects ASR-compatible tests.
+# Start a shared E2E coordinator with a ready WebGPU worker first; Remote GPU traffic passes through verbatim.
 npm run e2e -- --ai=local --local-engine-url=http://127.0.0.1:8767 --speech-fixtures=/path/to/speech
 
 # Set BABEL_E2E_BROWSER_MODEL_DIR to the real model bundle directory.

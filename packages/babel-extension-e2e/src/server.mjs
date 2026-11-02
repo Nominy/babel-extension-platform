@@ -1,15 +1,15 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createProviderGateway } from './providers.mjs';
-import { createScenario, makeWav, parseWav, transcriptionDiff, BROWSER_MODEL_BASE_PATH, feedbackCategories, FIXED_TIME } from './scenarios.mjs';
+import { createScenario, makeWav, transcriptionDiff, BROWSER_MODEL_BASE_PATH, feedbackCategories, FIXED_TIME } from './scenarios.mjs';
 import { browserModelFixture } from './browser-model-fixture.mjs';
 import { loadSpeechFixtures } from '../fixture-data/speech-fixtures.mjs';
 import { enhancementFixtureResponse } from './enhancement-fixture.mjs';
+import { createSharedE2E, sharedE2EModel } from './shared-e2e.mjs';
 
 class HttpError extends Error {
   constructor(status, message, code) { super(message); this.status = status; this.code = code; }
@@ -42,7 +42,7 @@ async function parseRequest(req, url) {
   const chunks = []; let length = 0;
   for await (const chunk of req) { length += chunk.length; if (length > 32 * 1024 * 1024) throw new HttpError(413, 'E2E request exceeds 32 MiB'); chunks.push(chunk); }
   const bytes = Buffer.concat(chunks);
-  if (!bytes.length) return { body: {}, audioTracks: [], files: [] };
+  if (!bytes.length) return { body: {}, audioTracks: [], files: [], bytes };
   const contentType = req.headers['content-type'] ?? '';
   if (contentType.startsWith('multipart/form-data')) {
     let form;
@@ -60,9 +60,9 @@ async function parseRequest(req, url) {
       }
       return { fieldName, blob, filename: blob.name, metadata };
     });
-    return { body, audioTracks, files: audioTracks.map(({ fieldName, blob, filename, metadata }) => ({ fieldName, name: filename, size: blob.size, type: blob.type, ...sanitize(metadata) })) };
+    return { body, audioTracks, files: audioTracks.map(({ fieldName, blob, filename, metadata }) => ({ fieldName, name: filename, size: blob.size, type: blob.type, ...sanitize(metadata) })), bytes };
   }
-  try { return { body: JSON.parse(bytes.toString('utf8')), audioTracks: [], files: [] }; }
+  try { return { body: JSON.parse(bytes.toString('utf8')), audioTracks: [], files: [], bytes }; }
   catch { throw new HttpError(400, 'Request body must be valid JSON'); }
 }
 
@@ -112,7 +112,7 @@ function byteRange(req, res, size, label) {
 }
 
 export async function startScenarioServer(options = {}) {
-  const { port = 0, ai = 'placeholder', browserModels = 'placeholder', browserModelDir } = options;
+  const { port = 0, ai = 'placeholder', browserModels = 'placeholder', browserModelDir, goldRelease } = options;
   const gateway = await createProviderGateway(options);
   const speech = await loadSpeechFixtures(options.speechFixtures);
   let modelRoot;
@@ -128,10 +128,13 @@ export async function startScenarioServer(options = {}) {
     return modelFixtures.get(inferenceError);
   };
   const audioCache = new Map();
-  const timingCache = new Map();
   const inFlight = new Set();
   const heldRequests = new Map();
   const enhancementOwners = new Map();
+  // Gold's Remote GPU; unconfigured (503) when the lineup supplies no Gold model release.
+  const sharedE2E = createSharedE2E({ model: goldRelease ? sharedE2EModel(goldRelease) : null, ai, HttpError,
+    getState: () => state, getGeneration: () => generation, event: (type, data) => event(type, data),
+    generated: (kind, body, parsed, req) => generated(kind, body, parsed, req), forward: request => gateway.forward(request) });
   function buildScenario(name, overrides = {}) {
     const next = createScenario(name, overrides, baseURL);
     if (next.audio.fixture === 'speech') {
@@ -144,7 +147,7 @@ export async function startScenarioServer(options = {}) {
     }
     return next;
   }
-  function reset(name, overrides) { const next = buildScenario(name, overrides); generation++; state = next; audioCache.clear(); timingCache.clear(); enhancementOwners.clear(); return state; }
+  function reset(name, overrides) { const next = buildScenario(name, overrides); generation++; state = next; audioCache.clear(); sharedE2E.reset(); enhancementOwners.clear(); return state; }
   function event(type, data = {}) { state.events.push({ id: ++sequence, type, ...sanitize(data) }); }
   function record(req, path, body, files, procedure) {
     const call = { id: ++sequence, method: req.method, path, ...(procedure ? { procedure } : {}), body: sanitize(body), files: files ?? [], outcome: 'pending' };
@@ -334,7 +337,7 @@ export async function startScenarioServer(options = {}) {
     const controller = new AbortController(); inFlight.add(controller);
     const expectedGeneration = generation;
     try {
-      const response = await gateway.request({ kind, body, audioTracks: parsed.audioTracks, headers: { 'X-Babel-Request-Id': req.headers['x-babel-request-id'] }, signal: controller.signal });
+      const response = await gateway.request({ kind, body, audioTracks: parsed.audioTracks, signal: controller.signal });
       if (expectedGeneration !== generation) throw new HttpError(409, 'Stale task: scenario was reset during inference');
       if (response.status < 200 || response.status >= 300) {
         const error = new HttpError(response.status, typeof response.body === 'string' ? response.body : response.body?.error ?? response.body?.detail ?? 'Provider request failed');
@@ -417,13 +420,6 @@ export async function startScenarioServer(options = {}) {
     }
     throw new HttpError(404, `Unknown E2E review session operation: ${operation}`);
   }
-  async function cachedTiming(req, body) {
-    requireObject(body); requireString(body.taskId, 'taskId');
-    const entry = timingCache.get(body.taskId);
-    if (!entry) throw new HttpError(404, 'Timestamp data is not cached');
-    if (req.headers.authorization !== `Bearer ${entry.token}`) throw new HttpError(403, 'Invalid timing access token');
-    return entry.result ?? await entry.promise;
-  }
   async function route(req, res, url, parsed, control) {
     const path = url.pathname, method = req.method, body = parsed.body;
     if (path === '/health' && method === 'GET') return { status: 'ok', service: 'babel-e2e-scenario', ai, browserModels };
@@ -467,67 +463,7 @@ export async function startScenarioServer(options = {}) {
       requireObject(body); if (!Array.isArray(body.groups) || !body.groups.length) throw new HttpError(400, 'Redistribution groups must be a non-empty array');
       return generated('broker-redistribute', body, parsed, req);
     }
-    if (path === '/v1/timing/lookup' && method === 'POST') return cachedTiming(req, body);
-    if (path === '/v1/draft' && method === 'POST') {
-      const timing = await cachedTiming(req, body);
-      return generated('local-draft', { ...body, timing, tracks: timing.tracks.map(({ lane }, index) => ({ lane, fieldName: `audio:${index + 1}` })) }, parsed, req);
-    }
-    if (path === '/v1/transcribe' && method === 'POST') {
-      requireObject(body); requireString(body.taskId, 'taskId');
-      if (req.headers['x-babel-local-engine'] !== '1') throw new HttpError(400, 'X-Babel-Local-Engine: 1 is required');
-      if (!Array.isArray(body.tracks) || body.tracks.length !== 2 || parsed.audioTracks.length !== 2) throw new HttpError(400, 'L0 requires exactly two WAV tracks');
-      for (const track of body.tracks) {
-        const audio = parsed.audioTracks.find((a) => a.fieldName === track.fieldName);
-        if (!audio) throw new HttpError(400, `Missing audio field ${track.fieldName}`);
-        const notMono = () => { throw new HttpError(400, `L0 track ${track.fieldName} must be mono WAV`); };
-        if (parseWav(Buffer.from(await audio.blob.arrayBuffer()), notMono).format.channels !== 1) notMono();
-      }
-      const requestId = req.headers['x-babel-request-id'] ?? `e2e-l0-${++sequence}`;
-      const expectedGeneration = generation;
-      const token = req.headers.authorization?.replace(/^Bearer /, '');
-      if (!token || token.length < 32) throw new HttpError(403, 'Timing access token is required');
-      const existing = timingCache.get(body.taskId);
-      if (existing) {
-        if (existing.token !== token) throw new HttpError(403, 'Invalid timing access token');
-        // A cache hit shares the owning request's live queue record; it never regresses it to queued.
-        state.queue[requestId] = state.queue[existing.requestId];
-        return existing.result ?? await existing.promise;
-      }
-      state.queue[requestId] = { requestId, status: 'queued', position: 1, queuedCount: 1, taskId: body.taskId };
-      const entry = { token, requestId, promise: null, result: null };
-      const compute = async () => {
-        try {
-          if (ai === 'placeholder') {
-            await sleep(control.queuedMs ?? state.controls.queue.queuedMs ?? 150);
-            if (generation !== expectedGeneration) throw new HttpError(409, 'Stale L0 task after reset');
-            Object.assign(state.queue[requestId], { status: 'running', position: 0, queuedCount: 0 });
-            await sleep(control.runningMs ?? state.controls.queue.runningMs ?? 300);
-            if (generation !== expectedGeneration) throw new HttpError(409, 'Stale L0 task after reset');
-          }
-          const output = await generated('local-transcribe', body, parsed, req);
-          output.tracks.forEach((track) => {
-            track.segments ??= Array.from(new Set(track.tokens.map((word) => word.id.replace(/:\d+$/, '')))).map((id) => {
-              const words = track.tokens.filter((word) => word.id.startsWith(`${id}:`));
-              const startSeconds = words[0].startSeconds, endSeconds = words.at(-1).endSeconds;
-              return { id, startSeconds, endSeconds, startSample: Math.round(startSeconds * 16000), endSample: Math.round(endSeconds * 16000), sampleRate: 16000 };
-            });
-            track.pcmSha256 ??= '0'.repeat(64);
-            track.sampleRate ??= 16000;
-          });
-          output.accessToken = token;
-          entry.result = output;
-          Object.assign(state.queue[requestId], { status: 'completed', position: 0, queuedCount: 0 });
-          return output;
-        } catch (error) {
-          if (generation === expectedGeneration) Object.assign(state.queue[requestId], { status: 'error', error: sanitize(error.message) });
-          if (timingCache.get(body.taskId) === entry) timingCache.delete(body.taskId);
-          throw error;
-        }
-      };
-      entry.promise = compute();
-      timingCache.set(body.taskId, entry);
-      return entry.promise;
-    }
+    if (path.startsWith('/v1/e2e/')) return sharedE2E.route(path, method, req, url, parsed, control);
     if (path === '/v1/enhance' && method === 'POST') {
       if (ai !== 'placeholder') throw new HttpError(400, 'Synthetic enhancement is restricted to the explicit placeholder inference mode');
       const requestId = requireString(req.headers['x-babel-request-id'], 'X-Babel-Request-Id');
@@ -552,12 +488,11 @@ export async function startScenarioServer(options = {}) {
     if (queueMatch && method === 'GET') {
       const requestId = decodeURIComponent(queueMatch[1]);
       const enhancementOwner = enhancementOwners.get(requestId);
-      if (enhancementOwner && createHash('sha256').update(req.headers.authorization ?? '').digest('hex') !== enhancementOwner) {
+      if (!enhancementOwner || !state.queue[requestId]) throw new HttpError(404, 'Enhancement request not admitted yet');
+      if (createHash('sha256').update(req.headers.authorization ?? '').digest('hex') !== enhancementOwner) {
         throw new HttpError(403, 'Enhancement queue owner does not match');
       }
-      if (ai === 'local') return generated('local-queue', { requestId }, parsed, req);
-      // Cache hits share the owning request's live record; answer under the polled request ID.
-      if (!state.queue[requestId]) throw new HttpError(404, 'L0 request not admitted yet'); return { ...state.queue[requestId], requestId };
+      return { ...state.queue[requestId], requestId };
     }
     if (path === '/style-guide/turn-boundaries.svg' && ['GET', 'HEAD'].includes(method)) {
       const bytes = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 120" role="img" aria-labelledby="title"><title id="title">A speaker turn bounded by silence</title><rect width="480" height="120" fill="#f8fafc"/><path d="M20 60H100M380 60H460" stroke="#64748b" stroke-width="2"/><rect x="100" y="20" width="280" height="80" rx="6" fill="#dbeafe"/><path d="M110 60h20l10-20 10 40 10-50 10 60 10-40 10 20 10-10h20l10-30 10 60 10-40 10 20 10-10h20l10-20 10 40 10-30 10 20 10-10h20" fill="none" stroke="#2563eb" stroke-width="3"/><text x="25" y="105" font-size="12">Silence</text><text x="175" y="115" font-size="12">Speaker turn</text><text x="400" y="105" font-size="12">Silence</text></svg>');
@@ -587,28 +522,17 @@ export async function startScenarioServer(options = {}) {
         const info = await stat(file);
         if (!info.isFile()) throw new HttpError(404, 'Local model file not found');
         const { start, end, status } = byteRange(req, res, info.size, 'Model');
-        if (control.corrupt) res.setHeader('X-Babel-E2E-Negative-Fixture', 'model-byte-corruption');
         res.writeHead(status, { 'Content-Type': contentType, 'Content-Length': end - start + 1, 'Accept-Ranges': 'bytes' });
         if (method === 'HEAD') res.end();
-        else if (control.corrupt) {
-          let changed = false;
-          const corruptFirstByte = new Transform({
-            transform(chunk, encoding, callback) {
-              if (!changed && chunk.length) { chunk[0] ^= 255; changed = true; }
-              callback(null, chunk);
-            },
-          });
-          await pipeline(createReadStream(file, { start, end }), corruptFirstByte, res);
-        } else await pipeline(createReadStream(file, { start, end }), res);
-        return { modelFile: relative, bytes: end - start + 1, transportFixture: false, corrupted: control.corrupt === true };
+        else await pipeline(createReadStream(file, { start, end }), res);
+        return { modelFile: relative, bytes: end - start + 1, transportFixture: false };
       }
       const models = await modelFixture(negativeFixture);
       if (negativeFixture) res.setHeader('X-Babel-E2E-Negative-Fixture', 'invalid-inference-model');
       if (relative === 'manifest.json') return models.manifest;
-      let bytes = models.files.get(relative);
+      const bytes = models.files.get(relative);
       if (!bytes) throw new HttpError(404, `Unknown model fixture file: ${relative}`);
-      if (control.corrupt) { bytes = Buffer.from(bytes); bytes[0] ^= 255; }
-      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': bytes.length }); res.end(method === 'HEAD' ? undefined : bytes); return { modelFile: relative, bytes: bytes.length, transportFixture: true, negativeFixture: negativeFixture ? 'invalid-inference-model' : null, corrupted: control.corrupt === true };
+      res.writeHead(200, { 'Content-Type': contentType, 'Content-Length': bytes.length }); res.end(method === 'HEAD' ? undefined : bytes); return { modelFile: relative, bytes: bytes.length, transportFixture: true, negativeFixture: negativeFixture ? 'invalid-inference-model' : null };
     }
     throw new HttpError(404, `Unknown E2E endpoint: ${method} ${path}`);
   }
@@ -623,7 +547,7 @@ export async function startScenarioServer(options = {}) {
     res.setHeader('Access-Control-Allow-Origin', origin || '*');
     res.setHeader('Vary', 'Origin'); res.setHeader('Access-Control-Allow-Credentials', 'true');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-OpenRouter-Key, Accept, X-Babel-Local-Engine, X-Babel-Request-Id, X-TRPC-Source');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-OpenRouter-Key, Accept, X-Babel-Local-Engine, X-Babel-Request-Id, X-Babel-E2E-Release, X-Babel-Remote-Key, X-TRPC-Source');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, X-Babel-Request-Id');
     res.setHeader('Cache-Control', 'no-store');
     if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
@@ -637,11 +561,17 @@ export async function startScenarioServer(options = {}) {
       }
       if (url.pathname === '/__e2e__/control' && req.method === 'POST') {
         requireObject(parsed.body);
-        for (const key of Object.keys(parsed.body)) if (!['procedures', 'routes', 'queue', 'models', 'release'].includes(key)) throw new HttpError(400, `Unknown control group: ${key}`);
+        for (const key of Object.keys(parsed.body)) if (!['procedures', 'routes', 'queue', 'models', 'release', 'remoteGpu'].includes(key)) throw new HttpError(400, `Unknown control group: ${key}`);
         for (const value of Object.values(parsed.body)) requireObject(value);
         const releases = Object.entries(parsed.body.release ?? {});
         for (const [hold, value] of releases) if (value !== true || !heldRequests.has(hold)) throw new HttpError(400, `No pending request hold to release: ${hold}`);
-        for (const [key, value] of Object.entries(parsed.body)) if (key !== 'release') state.controls[key] = clone(value);
+        const remoteGpu = parsed.body.remoteGpu ?? {};
+        for (const [key, value] of Object.entries(remoteGpu)) {
+          if (!(key in state.remoteGpu) || (key === 'release' ? value !== null && typeof value !== 'string' : typeof value !== 'boolean')) throw new HttpError(400, `Invalid remoteGpu switch: ${key}`);
+        }
+        // Remote GPU switches change the live coordinator; the other groups replace their control set.
+        Object.assign(state.remoteGpu, remoteGpu);
+        for (const [key, value] of Object.entries(parsed.body)) if (!['release', 'remoteGpu'].includes(key)) state.controls[key] = clone(value);
         for (const [hold] of releases) {
           const waiters = heldRequests.get(hold); heldRequests.delete(hold);
           for (const release of waiters) release();
@@ -653,7 +583,7 @@ export async function startScenarioServer(options = {}) {
       call = record(req, url.pathname, parsed.body, parsed.files);
       const control = takeControl('routes', url.pathname); await applyControl(control, generation);
       const hold = control.holdResponse === undefined ? undefined : requireString(control.holdResponse, 'control.holdResponse');
-      if (hold !== undefined && !['/v1/draft', '/v1/transcribe'].includes(url.pathname)) throw new HttpError(400, 'Response holds require an L0 JSON inference endpoint');
+      if (hold !== undefined && !['/v1/e2e/draft', '/v1/e2e/transcribe'].includes(url.pathname)) throw new HttpError(400, 'Response holds require a shared E2E JSON inference endpoint');
       if (control.disconnect === true) {
         call.outcome = 'network-error';
         call.error = { code: 'E2E_DISCONNECT', message: 'Injected connection close before response headers' };
@@ -675,9 +605,10 @@ export async function startScenarioServer(options = {}) {
       if (!res.headersSent) json(res, 200, output);
     } catch (error) {
       const status = error.status ?? 500, message = sanitize(error.message ?? 'E2E server error');
-      if (call) { call.outcome = 'error'; call.error = { status, message }; }
+      if (call) { call.outcome = 'error'; call.error = { status, message, ...error.body?.code ? { code: error.body.code } : {} }; }
       if (!res.headersSent && error.headers) for (const [key, value] of Object.entries(error.headers)) if (['retry-after', 'x-babel-request-id', 'x-babel-e2e-inference'].includes(key.toLowerCase())) res.setHeader(key, value);
-      if (!res.headersSent) json(res, status, { error: message }); else res.end();
+      // Shared E2E errors keep the coordinator's body (`detail`, and a typed `code` where it has one).
+      if (!res.headersSent) json(res, status, error.body ? sanitize(error.body) : { error: message }); else res.end();
     }
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', resolve); });
