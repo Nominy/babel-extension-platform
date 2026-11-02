@@ -168,7 +168,7 @@ npm run e2e -- --browser-models=real --speech-fixtures=/path/to/speech
 npm run e2e -- --nano=real --browser-executable=/path/to/chromium --speech-fixtures=/path/to/speech
 ```
 
-The browser model directory needs a `manifest.json` for the bundle schema released in Gold's `model-release.json` (currently `babel-browser-model-bundle-v4`), matching graph hashes/provenance/numeric validation, every graph and resource that release pins, and `sample-russian-15s.wav` (mono PCM16, at most 15 seconds). Requests use the versioned model path from Gold's `model-release.json`. Nano requires explicitly supplied speech and an already available audio/text model; it does not download a model or reuse a user profile.
+The browser model directory needs a `manifest.json` for the bundle schema released in Gold's `model-release.json` (currently `babel-e2e-tag-bundle-v2`), every graph and resource that release pins, and `sample-russian-15s.wav` (mono PCM16, at most 15 seconds). Requests use the versioned model path from Gold's `model-release.json`. Nano requires explicitly supplied speech and an already available audio/text model; it does not download a model or reuse a user profile.
 
 For speech-dependent checks, `--speech-fixtures` points to a directory with two authorized mono PCM16 WAVs of matching rate/duration and this `manifest.json` structure (annotation bounds must fit the audio):
 
@@ -195,7 +195,14 @@ Default media is tones/silence, not speech. Credentials alone never enable paid 
 
 Placeholder browser builds bind synthetic, explicitly marked model bytes only
 inside disposable artifacts; production release hashes and model verification
-are untouched. Automatic enhancement remains enabled, using the deterministic
+are untouched. The placeholder bundle is Gold's own synthetic bundle
+(`tests/fixtures/local-model-bundle.ts`, loaded with Gold's `tsx`) with a
+runtime e2e-tag sidecar, so it follows the checkout's release files and passes
+Gold's install-time shape admission. The placeholder runtime replaces neural
+execution only (shared encoder, row/edge heads, LFM3 text decoder, word LM,
+morphology): rows follow lane energy and read `тестовая запись e2e` unless a
+spec scripts per-lane words (`E2E_LOCAL_ASR`).
+Automatic enhancement remains enabled, using the deterministic
 authenticated HTTP fixture by default rather than silently running a real GPU
 model. Its same-clock half-amplitude PCM exercises transport, cache, native
 switching, mixing and consent, not denoising quality.

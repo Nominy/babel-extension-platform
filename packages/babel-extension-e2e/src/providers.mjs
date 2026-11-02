@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { E2E_INFERENCE_ERROR_MARKER, feedbackCategories } from './scenarios.mjs';
+import { feedbackCategories } from './scenarios.mjs';
+import { E2E_INFERENCE_ERROR_MARKER } from './browser-model-fixture.mjs';
 
 export const PLACEHOLDER_MODEL = 'e2e-placeholder-v1';
 /**
  * Spec-scripted placeholder GigaAM output, the local analogue of a mocked provider response.
- * A spec writes `script` (an array of per-chunk word arrays, consumed in order) into this Cache
- * Storage of Gold's origin; each scripted chunk appends `{ durationSeconds }` to `log`. No network.
+ * A spec writes `script` (an array of per-lane word arrays with lane-relative seconds, consumed in order) into this
+ * Cache Storage of Gold's origin; each scripted lane appends `{ durationSeconds }` to `log`. No network.
  */
 export const E2E_LOCAL_ASR = Object.freeze({
   cache: 'babel-e2e-local-asr-script',
@@ -257,8 +258,10 @@ export async function createProviderGateway(options = {}) {
 }
 
 /**
- * Replace only heavyweight model execution; preserve native decode, DSP, segmentation and offscreen transport.
- * `ts` is Gold's own TypeScript, so the parse matches the compiler that builds this source.
+ * Replace only heavyweight model execution (shared encoder, row/edge heads, LFM3 text decoder, word LM and offline
+ * morphology); preserve native decode, resampling, the ASR frontend DSP, row assembly, decode records, hydration,
+ * rendering and offscreen transport. `ts` is Gold's own TypeScript, so the parse matches the compiler that builds
+ * this source.
  */
 export function browserInferencePlaceholderSource(source, ts) {
   const file = ts.createSourceFile('local-model-runtime.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -270,74 +273,63 @@ export function browserInferencePlaceholderSource(source, ts) {
     const node = declarations[0];
     replacements.set(node.getStart(file), { end: node.end, replacement });
   };
-  replaceFunction('recognizeAndLabelAudio', `async function recognizeAndLabelAudio(audio: PreparedLocalAudio, _onProgress?: (progress: LocalInferenceProgress) => void): Promise<SampleRecognition & { labelIds: Uint8Array; ranges: ActivityWordRange[]; stitchAudio?: CDenoiseAudio }> {
-  const recognized = await recognizeActivitySegments(audio.raw, segmentSamplesByActivity(audio.activity));
-  await cachedArrayBuffer(PUNCTUATION_CONTEXT_PATH);
-  await cachedArrayBuffer(PUNCTUATION_DENOISE_PATH);
-  const labelIds = new Uint8Array(recognized.tokens.length);
-  for (const range of recognized.ranges) if (range.wordEnd > range.wordStart) labelIds[range.wordEnd - 1] = 2;
-  return { ...recognized, labelIds };
+  replacements.set(0, { end: 0, replacement: `import { segmentationActivityThreshold } from './local-e2e-segmentation';\n` });
+  // This is a marked test-boundary adapter, not evidence of GPU execution. Only disposable placeholder builds install
+  // it; real-model runs use the unmodified runtime's hardware/dispatch attestation and release hashes.
+  replaceFunction('requireHardwareGpu', `async function requireHardwareGpu(_required: number): Promise<void> {
+  adapterDiagnostic ??= Object.freeze({ vendor: '[E2E placeholder]', architecture: 'test-only', device: 'no GPU execution',
+    description: 'Synthetic inference boundary; not hardware evidence', isFallbackAdapter: false as const, shaderF16: true as const,
+    maxBufferSize: Number.MAX_SAFE_INTEGER, maxStorageBufferBindingSize: Number.MAX_SAFE_INTEGER });
 }`);
-  // The released ensemble config, rendering resources and offline morphology are model artifacts too;
-  // the fixture bundle carries hash-verified transport bytes only. Read them through the verified cache,
-  // then render with absent decisions and an empty dictionary, never claiming ensemble model output.
-  replaceFunction('getEnsembleResources', `async function getEnsembleResources(): Promise<EnsembleResources> {
-  if (!ensembleResourcesPromise) ensembleResourcesPromise = (async () => {
-    for (const path of [ENSEMBLE_CONFIG_PATH, 'ensemble/resources.json', 'ensemble/lexical.json']) await cachedArrayBuffer(path);
-    const text = { schema: 'babel-local-ensemble-resources-v1', numeralValues: {}, casefold: {},
-      morphology: { lookup: () => ({ lemma: '', dateWord: false, yoForms: [] }) } } as unknown as EnsembleTextResources;
-    return { config: { e2eFixture: true } as unknown as EnsembleRuntimeConfig, policy: { mode: 'model', number: 0.5, accept: 0.5 }, text, lexical: null };
-  })().catch(error => { ensembleResourcesPromise = null; throw error; });
-  return ensembleResourcesPromise;
-}`);
-  replaceFunction('completeEnsemble', `async function completeEnsemble(_taskId: string, recognized: RecognizedEnsembleLane[], _callbacks?: L0TimingRequestCallbacks): Promise<void> {
-  const runtimeBuildSha256 = getLocalOrtRuntimeBuildSha256(), bundleIdentity = currentBundleIdentity;
-  if (!runtimeBuildSha256 || !bundleIdentity) throw new Error('The executing ORT backend/bundle identity is unavailable; ensemble decisions cannot be recorded as current.');
-  for (const path of ENSEMBLE_MODEL_PATHS) await cachedArrayBuffer(path);
-  const resources = await getEnsembleResources();
-  for (const { track, cached, original } of recognized) {
-    const lane = prepareEnsembleLane(track.segments.map((segment, index) => ({ id: segment.id, lane: track.lane,
-      startSeconds: segment.startSeconds, endSeconds: segment.endSeconds,
-      text: renderCachedRange(cached, cached.ranges[index].wordStart, cached.ranges[index].wordEnd) })), resources.text);
-    const encoded = encodeEnsembleAnswers({ punct: cached.tokens.map(() => []), number: lane.numbers.map(() => NaN), aux: new Array(cached.tokens.length) });
-    const answers = decodeEnsembleAnswers(encoded, cached.tokens.length);
-    const rows = renderEnsembleLane(lane, answers, [], resources.text, resources.lexical, resources.policy);
-    if (rows.length !== track.segments.length || rows.some((row, at) => row.id !== track.segments[at].id || !row.text.trim())) {
-      throw new Error('[E2E placeholder] Ensemble rendering changed immutable row ownership or produced an empty row.');
-    }
-    const snapshot: NonNullable<L0TimingTrack['ensemble']> = {
-      releaseId: INFERENCE_RELEASE.id, bundleIdentity, runtimeBuildSha256,
-      originalSha256: original.sha256, originalSampleRate: original.sampleRate, originalSampleCount: original.samples.length,
-      sourceRows: lane.rows, answers: encoded, eventTexts: [], rows
-    };
-    track.ensemble = snapshot;
-    cached.ensemble = { snapshot, signature: JSON.stringify(snapshot), answers, prepared: lane };
-  }
-}`);
-  replaceFunction('recognizeSampleChunk', `async function recognizeSampleChunk(samples: Float32Array): Promise<SampleRecognition> {
-  await cachedArrayBuffer(ASR_MODEL_PATH);
-  const descriptor = await getCachedBundleDescriptor(LOCAL_MODEL_BASE_URL);
-  if ((descriptor?.source as { baseModelFiles?: Record<string, string> } | undefined)?.baseModelFiles?.[${JSON.stringify(E2E_INFERENCE_ERROR_MARKER)}]) {
+  replaceFunction('encodeSharedLane', `async function encodeSharedLane(lane: string, captured: CapturedAudioTrack, maxDurationSeconds: number | null,
+  _model: E2EModel, angles: boolean, callbacks?: L0TimingRequestCallbacks): Promise<SharedLane> {
+  activePipelineLane = lane;
+  if (!captured.originalBlob?.size) throw new Error(\`Audio for speaker "\${lane}" is missing. Reload the task and try again.\`);
+  emitInferenceProgress(callbacks, { phase: 'decoding-audio', lane, completed: 0, total: 1, unit: 'lanes' });
+  const audio = await prepareDraftAudio(captured.originalBlob, maxDurationSeconds), frames = sharedFrameCount(audio.raw.length);
+  pipelineAudioInputs.push(Object.freeze({ lane, ...audio.inputAudio }));
+  emitInferenceProgress(callbacks, { phase: 'decoding-audio', lane, completed: 1, total: 1, unit: 'lanes' });
+  if ((await getCachedBundleDescriptor(LOCAL_MODEL_BASE_URL))?.source.e2e[${JSON.stringify(E2E_INFERENCE_ERROR_MARKER)}]) {
     throw new Error('[E2E placeholder] Controlled model inference failure.');
   }
-  const durationSeconds = samples.length / SAMPLE_RATE;
-  const scripted = await e2eScriptedChunkWords(durationSeconds);
-  if (scripted) return { durationSeconds, tokens: scripted };
-  const segments = segmentSamplesByActivity(samples);
-  const tokens = segments.flatMap(segment => {
-    const words = ['тестовая', 'запись', 'e2e'];
-    const start = segment.startSample / SAMPLE_RATE;
-    const step = (segment.endSample - segment.startSample) / SAMPLE_RATE / words.length;
-    return words.map((text, index) => ({ text, startSeconds: start + step * index, endSeconds: start + step * (index + 1) }));
-  });
-  return { durationSeconds, tokens };
+  // Placeholder rows and text read no encoder output, so the lane caches no features or scores.
+  const cached: SharedLane = { ...audio, lane, frames, features: new Uint16Array(0), logProbs: new Uint16Array(0),
+    angleLogits: angles ? new Uint16Array(0) : null, db: segmentationDbfs(audio.raw) };
+  const plans = sharedEncoderWindows(audio.raw.length);
+  emitInferenceProgress(callbacks, { phase: 'shared-encoder', model: E2E_GRAPH_PATH, lane, completed: 0, total: plans.length, unit: 'owned windows' });
+  const features = prepareAsrChunks(plans.map(plan => audio.raw.subarray(plan.startSample, plan.endSample)));
+  try {
+    for (let index = 0; index < plans.length; index++) {
+      if ((await features.next()).done) throw new Error('Feature lookahead omitted an owned encoder window.');
+      await e2ePlaceholderGraphRun('e2e');
+      emitInferenceProgress(callbacks, { phase: 'shared-encoder', model: E2E_GRAPH_PATH, lane, completed: index + 1, total: plans.length, unit: 'owned windows' });
+    }
+  } finally { await features.return(); }
+  return cached;
 }
 
-async function e2eScriptedChunkWords(durationSeconds: number): Promise<SampleRecognition['tokens'] | null> {
+/** A marked graph call: the graph's transport-verified bytes, no neural execution, an e2eFixture placement record. */
+async function e2ePlaceholderGraphRun(key: GraphKey): Promise<void> {
+  activePipelineSignal?.throwIfAborted();
+  requestedGraphs.add(key);
+  const path = NEURAL_GRAPHS[key];
+  await cachedArrayBuffer(path);
+  const runs = (placementDiagnostics.get(path)?.verifiedRuns ?? 0) + 1;
+  placementDiagnostics.set(path, Object.freeze({ path, sha256: (INFERENCE_RELEASE.graphs as Readonly<Record<string, string>>)[path],
+    e2eFixture: true, notGpuExecution: true, requiredGpuNodes: 1, verifiedGpuNodes: 1, gpuPrograms: 1,
+    allowedHostMetadataNodes: 0, storageAliasNodes: 0, constantNodes: 0, verifiedRuns: runs, executedRuns: runs }));
+}
+
+interface E2EPlaceholderWord { text: string; startSeconds?: number; endSeconds?: number }
+/** Placeholder rows carry their words: spec-scripted (lane-relative seconds), otherwise the marked default. */
+type E2EPlaceholderRow = LearnedRow & { e2eWords?: readonly E2EPlaceholderWord[] };
+const E2E_PLACEHOLDER_WORDS: readonly E2EPlaceholderWord[] = ['тестовая', 'запись', 'e2e'].map(text => ({ text }));
+
+async function e2eScriptedLaneWords(durationSeconds: number): Promise<E2EPlaceholderWord[] | null> {
   const cache = await caches.open(${JSON.stringify(E2E_LOCAL_ASR.cache)});
   const script = await cache.match(${JSON.stringify(E2E_LOCAL_ASR.script)});
   if (!script) return null;
-  const queue = await script.json() as SampleRecognition['tokens'][];
+  const queue = await script.json() as E2EPlaceholderWord[][];
   const log = await cache.match(${JSON.stringify(E2E_LOCAL_ASR.log)});
   const calls = log ? await log.json() as Array<{ durationSeconds: number }> : [];
   await cache.put(${JSON.stringify(E2E_LOCAL_ASR.log)}, new Response(JSON.stringify([...calls, { durationSeconds }])));
@@ -345,35 +337,116 @@ async function e2eScriptedChunkWords(durationSeconds: number): Promise<SampleRec
   await cache.put(${JSON.stringify(E2E_LOCAL_ASR.script)}, new Response(JSON.stringify(queue)));
   if (!words) throw new Error('[E2E placeholder] The scripted local ASR responses are exhausted.');
   return words;
+}
+
+/** Unit frames [start, end) on a row's decode window: the scripted words' own times when each unit is one timed word,
+ * otherwise spread evenly over the row (over the whole window when the row has fewer frames than units). */
+function e2ePlaceholderFrames(row: LearnedRow, window: RowDecodeWindow, totalFrames: number, count: number,
+  words: readonly E2EPlaceholderWord[]): Array<[number, number]> {
+  if (words.length === count) {
+    const timed: Array<[number, number]> = [];
+    const frame = (seconds: number) => Math.round((seconds * SAMPLE_RATE - window.frameOriginSample) / SHARED_FRAME_SAMPLES);
+    for (const { startSeconds, endSeconds } of words) {
+      if (startSeconds === undefined || endSeconds === undefined) break;
+      const start = Math.max(timed.at(-1)?.[1] ?? 0, frame(startSeconds)), end = Math.max(start + 1, frame(endSeconds));
+      if (end > window.frames) break;
+      timed.push([start, end]);
+    }
+    if (timed.length === count) return timed;
+  }
+  const [rowFirst, rowEnd] = rowFrameSpan(row, totalFrames);
+  const [first, end] = count <= rowEnd - rowFirst ? [rowFirst - window.firstFrame, rowEnd - window.firstFrame] : [0, window.frames];
+  return Array.from({ length: count }, (_, index): [number, number] =>
+    [first + Math.floor(index * (end - first) / count), first + Math.floor((index + 1) * (end - first) / count)]);
 }`);
-  // This is a marked test-boundary response, not evidence of GPU execution.
-  // Only disposable placeholder builds install it; real-model runs use the
-  // unmodified runtime's hardware/dispatch attestation and release hashes.
-  replaceFunction('executionDiagnostic', `function executionDiagnostic(): LocalExecutionDiagnostic {
-  if (!currentBundleIdentity) throw new Error('[E2E placeholder] Missing verified fixture identity.');
-  const runtimeBuildSha256 = getLocalOrtRuntimeBuildSha256();
-  if (!runtimeBuildSha256) throw new Error('The executing ORT backend build identity is unavailable. Rebuild the guarded runtime.');
-  const diagnostic = {
-    e2eFixture: true, notGpuExecution: true,
-    provider: 'webgpu', shaderF16: true, denoiseSteps: 4, observedNeuralCpuFallback: false,
-    asrCheckpointSha256: ASR_SOURCE_SHA, cDenoiseCheckpointSha256: C_DENOISE_SOURCE_SHA,
-    bundleIdentity: currentBundleIdentity, runtimeBuildSha256, stageTimingsMs: stageProfile?.finish() ?? {},
-    adapter: { vendor: '[E2E placeholder]', architecture: 'test-only', device: 'no GPU execution',
-      description: 'Synthetic inference boundary; not hardware evidence', isFallbackAdapter: false,
-      shaderF16: true, maxBufferSize: 0, maxStorageBufferBindingSize: 0 },
-    placementAudit: { method: 'sha256-bound-source-nodes-and-webgpu-dispatch-profile',
-      auditScope: 'first-run-per-session', subsequentRuns: 'not-profiled',
-      graphOptimizations: 'disabled', hostMetadataAllowed: true, cpuAttemptsPrevented: false,
-      graphs: Object.entries(INFERENCE_RELEASE.graphs).map(([path, sha256]) => ({
-        path, sha256, e2eFixture: true, requiredGpuNodes: 1, verifiedGpuNodes: 1,
-        gpuPrograms: 1, verifiedRuns: path === PUNCTUATION_DENOISE_PATH ? 4 : 1,
-      })) },
-  };
-  return diagnostic as unknown as LocalExecutionDiagnostic;
+  // Without a row head, rows follow the lane energy: a 40 ms frame is inside when one of its 10 ms frames clears the
+  // lane's activity threshold. Gold's candidate decoder, RMS refinement and edge fallback padding stay real.
+  replaceFunction('inferLearnedRows', `async function inferLearnedRows(own: SharedLane, _other: SharedLane | null, callbacks?: L0TimingRequestCallbacks): Promise<LearnedRow[]> {
+  if (!own.frames) return [];
+  await getSegmentationModel();
+  await e2ePlaceholderGraphRun('segmentation');
+  const scripted = await e2eScriptedLaneWords(own.durationSeconds);
+  let rows: E2EPlaceholderRow[];
+  if (scripted) {
+    const start = Math.max(0, Math.round(Math.min(...scripted.map(word => word.startSeconds ?? 0)) * SAMPLE_RATE));
+    const end = Math.min(own.raw.length, Math.round(Math.max(...scripted.map(word => word.endSeconds ?? own.durationSeconds)) * SAMPLE_RATE));
+    rows = scripted.length && end > start ? [{ startSample: start, endSample: end, e2eWords: scripted }] : [];
+  } else {
+    const threshold = segmentationActivityThreshold(own.db), probabilities = new Float32Array(own.frames * 3);
+    for (let frame = 0; frame < own.frames; frame++) {
+      for (let at = frame * 4; at < Math.min(own.db.length, frame * 4 + 4); at++) if (own.db[at] >= threshold) probabilities[frame * 3] = 1;
+    }
+    const candidates = segmentationCandidates(probabilities, own.db);
+    rows = learnedRowSamples(assembleSegmentationRows(candidates, candidates.map(() => null), candidates.map(() => null)));
+  }
+  emitInferenceProgress(callbacks, { phase: 'learned-rows', model: NEURAL_GRAPHS.segmentation, lane: own.lane,
+    completed: own.frames, total: own.frames, unit: 'frames' });
+  if (!rows.length) return [];
+  await e2ePlaceholderGraphRun('edges');
+  emitInferenceProgress(callbacks, { phase: 'learned-edges', model: NEURAL_GRAPHS.edges, lane: own.lane,
+    completed: rows.length * 2, total: rows.length * 2, unit: 'edges' });
+  return rows;
 }`);
-  replaceFunction('modelsSummary', `function modelsSummary(): Record<string, unknown> {
-  return { release: INFERENCE_RELEASE.id, asr: { name: '${PLACEHOLDER_MODEL}' }, l2: { name: '${PLACEHOLDER_MODEL}' },
-    ensemble: { name: '${PLACEHOLDER_MODEL}', llm: false }, execution: executionDiagnostic() };
+  replaceFunction('timingRowChunk', `function timingRowChunk(own: Pick<SharedLane, 'frames' | 'logProbs' | 'angleLogits'>, row: LearnedRow, segmentIndex: number,
+  window: RowDecodeWindow, model: E2EModel, _resources: E2ETextResources): DecodedChunk {
+  const { firstFrame: _firstFrame, frames, ...clock } = window, words = (row as E2EPlaceholderRow).e2eWords ?? E2E_PLACEHOLDER_WORDS;
+  const spans = e2ePlaceholderFrames(row, window, own.frames, words.length, words);
+  return { segmentIndex, ...clock, frames, units: words.map((word, index) => ({ text: word.text, startFrame: spans[index]![0],
+    endFrame: spans[index]![1], angleProbs: new Array<number>(model.config.angleClasses.length).fill(0) })) };
+}`);
+  // The LLM row text is the row's words verbatim; units are the literal parser's surfaces of that text, so the decode
+  // record, hydration and rendering stay Gold's own.
+  replaceFunction('transcribeLlmRow', `async function transcribeLlmRow(own: SharedLane, rows: readonly LearnedRow[], segmentIndex: number, _decoder: Lfm3Decoder,
+  model: E2EModel, _resources: E2ETextResources, callbacks?: L0TimingRequestCallbacks): Promise<DecodedLlmChunk | null> {
+  const row = rows[segmentIndex]!;
+  const window = rowDecodeWindow(row, own.frames, rows[segmentIndex - 1]?.endSample ?? null, rows[segmentIndex + 1]?.startSample ?? null);
+  if (!window) return null;
+  const words = (row as E2EPlaceholderRow).e2eWords ?? E2E_PLACEHOLDER_WORDS, text = words.map(word => word.text).join(' ');
+  const samples = own.raw.subarray(row.startSample, row.endSample), pieces: L0LlmChunk['pieces'] = [];
+  for (const [start, end] of llmRowPieces(samples, row.endSample - row.startSample, SAMPLE_RATE)) {
+    activePipelineSignal?.throwIfAborted();
+    await e2ePlaceholderGraphRun('e2e');
+    emitInferenceProgress(callbacks, { phase: 'row-llm', model: 'lfm3', lane: own.lane, clip: segmentIndex + 1,
+      completed: 1, total: 1, unit: 'generated tokens', phaseCompleted: true });
+    if (pipelineTextDecoder) { pipelineTextDecoder.runs++; pipelineTextDecoder.stopped++; }
+    pieces.push({ startSample: row.startSample + start, endSample: row.startSample + end, generatedTokens: 0, stoppedBy: 'stop' });
+  }
+  const { firstFrame: _firstFrame, frames, ...clock } = window, literal = e2eLiteralRow(text, model.targets!.document);
+  const spans = e2ePlaceholderFrames(row, window, own.frames, literal.units.length, words);
+  return { segmentIndex, ...clock, frames, text, alignment: 'uniform', approximateUnits: [], pieces,
+    units: literal.units.map((unit, index) => ({ text: unit.surface, startFrame: spans[index]![0], endFrame: spans[index]![1] })) };
+}`);
+  // Released decoder files, text resources, offline morphology and the word LM are model artifacts too; the fixture
+  // bundle carries hash-verified transport bytes only. Read them through the verified cache, never as models.
+  replaceFunction('getLfm3Decoder', `function getLfm3Decoder(declaration: TextDecoderDeclaration): Promise<Lfm3Decoder> {
+  lfm3DecoderPromise ??= (async () => {
+    await requireHardwareGpu(declaration.requiredBufferBytes);
+    const files = [declaration.textAssets, declaration.vocab, declaration.graph, ...declaration.externalData.map(item => item.file)];
+    for (const [index, file] of files.entries()) {
+      emitInferenceProgress(activePipelineCallbacks, { phase: 'loading-text-decoder', model: declaration.graph, completed: index, total: files.length, unit: 'files' });
+      await cachedArrayBuffer(file);
+    }
+    emitInferenceProgress(activePipelineCallbacks, { phase: 'loading-text-decoder', model: declaration.graph, completed: files.length, total: files.length, unit: 'files' });
+    return { e2eFixture: true, release: async () => undefined } as unknown as Lfm3Decoder;
+  })().catch(error => { lfm3DecoderPromise = null; throw error; });
+  return lfm3DecoderPromise;
+}`);
+  replaceFunction('getTextResources', `async function getTextResources(): Promise<E2ETextResources> {
+  textResourcesPromise ??= (async () => {
+    emitInferenceProgress(activePipelineCallbacks, { phase: 'loading-text-resources', completed: 0, total: 1, unit: 'resources' });
+    for (const path of currentBundleFiles) if (path === E2E_TEXT_RESOURCES_PATH || path.startsWith('morphology/')) await cachedArrayBuffer(path);
+    emitInferenceProgress(activePipelineCallbacks, { phase: 'loading-text-resources', completed: 1, total: 1, unit: 'resources' });
+    return { numeralValues: {}, casefold: {}, morphology: { lookup: () => ({ lemma: '', dateWord: false, yoForms: [] }) } } as unknown as E2ETextResources;
+  })().catch(error => { textResourcesPromise = null; throw error; });
+  return textResourcesPromise;
+}`);
+  replaceFunction('getE2ESearch', `async function getE2ESearch(): Promise<{ lm: E2ELanguageModel; params: E2ELmSearchParams }> {
+  e2eSearchPromise ??= cachedJson(E2E_DECODER_PATH).then(async decoder => {
+    const params = decoderSearchParams(decoder);
+    await cachedArrayBuffer(E2E_LM_PATH);
+    return { lm: { e2eFixture: true } as unknown as E2ELanguageModel, params };
+  }).catch(error => { e2eSearchPromise = null; throw error; });
+  return e2eSearchPromise;
 }`);
   let output = source;
   for (const [start, { end, replacement }] of [...replacements].sort(([left], [right]) => right - left)) {

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import modelRelease from '../../../../../drafting/gold-drafting-extension/model-release.json' with { type: 'json' };
 
 export const BROWSER_MODEL_BASE_PATH = new URL(modelRelease.modelBaseUrl).pathname;
@@ -262,47 +261,4 @@ export function transcriptionDiff(reference, current) {
     totalTagDeletions: tags.deletions, totalTags: tags.referenceCount, tagErrorRate: tags.rate, punctuation,
     timestampMetrics: { segments: { details: timestampDetails,
       avgShiftMs: timestampDetails.length ? timestampDetails.reduce((sum, detail) => sum + detail.avgShiftMs, 0) / timestampDetails.length : null } } };
-}
-
-/** Release pins fix every graph byte, so the hash-valid failing bundle is marked in its unpinned base-file provenance. */
-export const E2E_INFERENCE_ERROR_MARKER = 'e2e-model-inference-error';
-
-export function browserModelFixture(inferenceError = false) {
-  // Every released graph and pinned resource, so the fixture tracks the current release's file set.
-  const paths = [...Object.keys(modelRelease.graphs), ...Object.keys(modelRelease.resources)];
-  const files = new Map(paths.map((path) => [path, Buffer.from(path.endsWith('.json')
-    ? JSON.stringify({ e2eFixture: true, notAnInferenceModel: true, path })
-    : `E2E transport fixture only; not an inference model: ${path}\n`)]));
-  const records = [...files].map(([path, data]) => ({ path, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex') }));
-  // Manifest validation, byte hashing, staged cache installation and invalidation
-  // remain real. These marked values are test inputs, not numerical model evidence.
-  const fixtureEvidence = { id: 'e2e-placeholder-no-numerical-inference', pass: true,
-    comparisons: { placeholder: { pass: true, finite: true, maxAbs: 0, rmse: 0 } } };
-  const proof = name => ({ e2eFixture: true, pass: true, exactRows: true, cases: modelRelease.numerics.legacyComparison.totalLanes,
-    reportSha256: createHash('sha256').update(`e2e-placeholder ${name}`).digest('hex') });
-  const { totalLanes, exactLanes, punctuationDifferences } = modelRelease.numerics.legacyComparison;
-  return { files, manifest: {
-    schema: modelRelease.bundleSchema, releaseId: modelRelease.id, targetBytes: modelRelease.bundleTargetBytes, pass: true,
-    e2eFixture: true, notAnInferenceModel: true,
-    ...(inferenceError ? { negativeFixture: 'invalid-inference-model' } : {}),
-    source: {
-      asrCheckpointSha256: '02cea9973d0e839f6a3eeca101b83a93f93a066c2da2e3ebfa176d57e61d84d3',
-      cDenoiseCheckpointSha256: '0a01c3535fb66627b13f266bc59ab7b95c2aa85f7413a051d1e17294515ded5a',
-      baseModelFiles: { 'e2e-placeholder': createHash('sha256').update('not a model').digest('hex'),
-        ...(inferenceError ? { [E2E_INFERENCE_ERROR_MARKER]: createHash('sha256').update('explicit deterministic heavyweight boundary failure').digest('hex') } : {}) },
-      ensemble: modelRelease.ensemble,
-    },
-    validation: { numericExport: { e2eFixture: true, pass: true,
-      reportSha256: createHash('sha256').update(JSON.stringify(fixtureEvidence)).digest('hex'),
-      limits: { e2eFixture: true }, cases: [fixtureEvidence], asr: [fixtureEvidence] },
-      localEnsemble: { e2eFixture: true, pass: true, schema: 'babel-local-ensemble-browser-fp32-validation-v1',
-        numericalContract: modelRelease.numerics.contract,
-        textParity: proof('textParity'), freshAudio: proof('freshAudio'),
-        browserParity: { ...proof('browserParity'), referenceRuntime: modelRelease.numerics.contract },
-        legacyCudaComparison: { exactRows: false, referenceOnly: true, reportSha256: modelRelease.numerics.legacyReportSha256,
-          totalLanes, exactLanes, punctuationDifferences },
-        eventParity: { pass: true, exactTags: true, tasks: totalLanes / 2, lanes: totalLanes,
-          reportSha256: createHash('sha256').update('e2e-placeholder eventParity').digest('hex') } } },
-    totalBytes: records.reduce((n, f) => n + f.bytes, 0), files: records,
-  } };
 }

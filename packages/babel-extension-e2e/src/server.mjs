@@ -6,7 +6,8 @@ import { readFile, realpath, stat } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createProviderGateway } from './providers.mjs';
-import { createScenario, makeWav, parseWav, transcriptionDiff, browserModelFixture, BROWSER_MODEL_BASE_PATH, feedbackCategories, FIXED_TIME } from './scenarios.mjs';
+import { createScenario, makeWav, parseWav, transcriptionDiff, BROWSER_MODEL_BASE_PATH, feedbackCategories, FIXED_TIME } from './scenarios.mjs';
+import { browserModelFixture } from './browser-model-fixture.mjs';
 import { loadSpeechFixtures } from '../fixture-data/speech-fixtures.mjs';
 import { enhancementFixtureResponse } from './enhancement-fixture.mjs';
 
@@ -120,8 +121,12 @@ export async function startScenarioServer(options = {}) {
     modelRoot = await realpath(resolve(browserModelDir));
   }
   let state, generation = 0, sequence = 0, baseURL;
-  const fixtureModels = browserModelFixture();
-  const errorModels = browserModelFixture(true);
+  // Built on the first model request only: Gold's synthetic bundle helper loads lazily.
+  const modelFixtures = new Map();
+  const modelFixture = (inferenceError) => {
+    if (!modelFixtures.has(inferenceError)) modelFixtures.set(inferenceError, browserModelFixture(inferenceError));
+    return modelFixtures.get(inferenceError);
+  };
   const audioCache = new Map();
   const timingCache = new Map();
   const inFlight = new Set();
@@ -597,7 +602,7 @@ export async function startScenarioServer(options = {}) {
         } else await pipeline(createReadStream(file, { start, end }), res);
         return { modelFile: relative, bytes: end - start + 1, transportFixture: false, corrupted: control.corrupt === true };
       }
-      const models = negativeFixture ? errorModels : fixtureModels;
+      const models = await modelFixture(negativeFixture);
       if (negativeFixture) res.setHeader('X-Babel-E2E-Negative-Fixture', 'invalid-inference-model');
       if (relative === 'manifest.json') return models.manifest;
       let bytes = models.files.get(relative);

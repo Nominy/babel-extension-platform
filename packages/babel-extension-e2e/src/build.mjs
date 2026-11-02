@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browserModelFixture } from './scenarios.mjs';
 
 export const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const repositoryDir = path.resolve(packageDir, '../../../..');
@@ -57,7 +56,8 @@ async function compile(directory, args) {
 
 async function copyBuildInputs(source, destination) {
   await mkdir(destination, { recursive: true });
-  for (const name of ['src', 'scripts', 'assets', 'models', 'vendor', 'icons', 'options.html', 'popup.html', 'manifest.json', 'model-release.json', 'package.json', 'tsconfig.json', 'esbuild.config.mjs']) {
+  // package-lock.json: Gold's build hashes it into its application source identity.
+  for (const name of ['src', 'scripts', 'assets', 'models', 'vendor', 'icons', 'options.html', 'popup.html', 'manifest.json', 'model-release.json', 'package.json', 'package-lock.json', 'tsconfig.json', 'esbuild.config.mjs']) {
     try { await access(path.join(source, name)); } catch { continue; }
     await cp(path.join(source, name), path.join(destination, name), { recursive: true });
   }
@@ -87,14 +87,14 @@ export async function buildExtensions({ directory, browserModels = 'placeholder'
     const work = path.join(directory, 'build', name);
     await copyBuildInputs(source, work);
     if (name === 'gold' && browserModels === 'placeholder') {
-      const { browserInferencePlaceholderSource } = await import('./providers.mjs');
+      const [{ browserInferencePlaceholderSource }, { browserModelFixture }] = await Promise.all([import('./providers.mjs'), import('./browser-model-fixture.mjs')]);
       const inference = path.join(work, 'src/core/local-model-runtime.ts');
       await writeFile(inference, browserInferencePlaceholderSource(await readFile(inference, 'utf8'), productRequire('gold')('typescript')));
       // Only the disposable test build accepts these explicitly synthetic graph and
       // resource hashes. Production release identities and verification remain untouched.
       const releaseFile = path.join(work, 'model-release.json');
       const release = JSON.parse(await readFile(releaseFile, 'utf8'));
-      const fixture = browserModelFixture();
+      const fixture = await browserModelFixture();
       const fixturePins = pins => Object.fromEntries(Object.keys(pins).map(pinned => {
         const file = fixture.manifest.files.find(file => file.path === pinned);
         if (!file) throw new Error(`Missing E2E model fixture: ${pinned}`);
@@ -103,6 +103,8 @@ export async function buildExtensions({ directory, browserModels = 'placeholder'
       release.e2eFixture = true;
       release.graphs = fixturePins(release.graphs);
       release.resources = fixturePins(release.resources);
+      // The e2e closure (graph, sidecar, frontend, segmentation, text decoder) that Local records and Remote advertise.
+      release.e2e = { ...release.e2e, ...fixture.manifest.source.e2e };
       await writeFile(releaseFile, JSON.stringify(release, null, 2));
     }
     if (name === 'review') {
