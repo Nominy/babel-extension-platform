@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerBabelClassicInput, readBabelClassicInput, flushBabelClassicInputs, readBabelTranscriptBindings } from '../src/index.mjs';
+import { registerBabelClassicInput, readBabelClassicInput, flushBabelClassicInputs, readBabelTranscriptBindings,
+  nativeText, isNativeText } from '../src/index.mjs';
 
 function fixture() {
   const annotation = { id: 'turn', type: 'transcription', content: 'saved', processedRecordingId: 'recording',
@@ -109,6 +110,48 @@ test('a stale second row prevents partial multirow flush', () => {
   registerBabelClassicInput(row, { ...f.input, annotation: second, flush() { assert.fail('stale row writer'); } });
   assert.equal(flushBabelClassicInputs(f.document), false);
   assert.deepEqual(f.calls, []);
+});
+
+test('nativeText reads digit-only JSON-number content as its text', () => {
+  assert.equal(nativeText(11), '11');
+  assert.equal(nativeText(0), '0');
+  assert.equal(nativeText('11'), '11');
+  assert.equal(nativeText(null), '');
+  assert.equal(nativeText(undefined), '');
+  assert.equal(nativeText({ text: 'x' }), '');
+  assert.equal(nativeText(Number.NaN), '');
+  for (const value of [11, '11', '', null, undefined]) assert.equal(isNativeText(value), true);
+  for (const value of [{}, [], true, Number.NaN, Number.POSITIVE_INFINITY]) assert.equal(isNativeText(value), false);
+});
+
+test('numeric content: a Classic input showing "11" is committed, not a draft', () => {
+  const f = fixture();
+  f.annotation.content = 11;
+  f.setText('11');
+  assert.equal(readBabelClassicInput('turn', f.document).input, f.input, 'a "11" display copy still owns the row');
+  f.input.annotation = { ...f.annotation, content: '11' };
+  assert.equal(readBabelClassicInput('turn', f.document).input, f.input);
+  assert.deepEqual(Object.keys(readBabelTranscriptBindings(f.document).pendingTextById), []);
+  assert.equal(flushBabelClassicInputs(f.document), true);
+  assert.deepEqual(f.calls, [], 'no history command rewrites 11 as "11"');
+  f.setText('12');
+  assert.equal(readBabelTranscriptBindings(f.document).pendingTextById.turn, '12');
+});
+
+test('numeric content: Babel’s empty native Slate for 11 is not a draft; typing is', () => {
+  const f = fixture();
+  f.unregister();
+  f.annotation.content = 11;
+  const editor = { children: [{ children: [{ text: '' }] }], apply() {}, insertData() {} };
+  f.rowHost.child = { memoizedProps: { editor } };
+  assert.deepEqual(Object.keys(readBabelTranscriptBindings(f.document).pendingTextById), []);
+  editor.children[0].children[0].text = '11';
+  assert.deepEqual(Object.keys(readBabelTranscriptBindings(f.document).pendingTextById), []);
+  editor.children[0].children[0].text = '115';
+  assert.equal(readBabelTranscriptBindings(f.document).pendingTextById.turn, '115');
+  f.annotation.content = 'saved';
+  editor.children[0].children[0].text = '';
+  assert.equal(readBabelTranscriptBindings(f.document).pendingTextById.turn, '', 'clearing string text is a draft');
 });
 
 function largeFixture() {

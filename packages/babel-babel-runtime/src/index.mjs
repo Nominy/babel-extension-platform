@@ -1,3 +1,5 @@
+import { nativeText } from './native-text.mjs';
+
 export function isEditable(element) {
   if (!(element instanceof HTMLElement)) {
     return false;
@@ -361,7 +363,7 @@ function ownsClassicInput(row, input, root, annotation, committedOwner) {
     root.memoizedProps.reviewActionId === input.reviewActionId &&
     source && source.id === annotation.id && source.processedRecordingId === annotation.processedRecordingId &&
     source.startTimeInSeconds === annotation.startTimeInSeconds && source.endTimeInSeconds === annotation.endTimeInSeconds &&
-    (source.content ?? '') === (annotation.content ?? '') &&
+    nativeText(source.content) === nativeText(annotation.content) &&
     committedOwner?.turn?.id === annotation.id && committedOwner.handlers === input.handlers);
 }
 
@@ -463,7 +465,7 @@ export function flushBabelClassicInputs(documentRef = document) {
     if (input.handlers !== transcript.handlers || !ownsClassicInput(row, input, root, annotation, owners.get(row))) return false;
     const state = input.read();
     if (state.composing) return false;
-    if (state.text !== (annotation.content ?? '')) {
+    if (state.text !== nativeText(annotation.content)) {
       if (readOnly || input.readOnly) return false;
       pending.push(input);
     }
@@ -473,7 +475,7 @@ export function flushBabelClassicInputs(documentRef = document) {
 }
 
 function pendingNativeText(root, annotations, documentRef) {
-  const committed = new Map(annotations.map(annotation => [annotation.id, annotation.content ?? '']));
+  const committed = new Map(annotations.map(annotation => [annotation.id, annotation.content]));
   const pendingTextById = Object.create(null);
   const inputs = classicInputs(documentRef);
   const ownedInputs = inputs?.size ? new Map() : null;
@@ -501,7 +503,7 @@ function pendingNativeText(root, annotations, documentRef) {
       const children = slate.children[0]?.children;
       if (Array.isArray(children)) {
         const text = children.map(node => typeof node.text === 'string' ? node.text : node.raw).join('');
-        if (text !== committed.get(turnId)) pendingTextById[turnId] = text;
+        if (isNativeDraft(text, committed.get(turnId))) pendingTextById[turnId] = text;
       }
     }
     for (let child = fiber.child; child; child = child.sibling) pending.push({ fiber: child, turnId, turnOwner });
@@ -511,9 +513,15 @@ function pendingNativeText(root, annotations, documentRef) {
     // Old TTS Slate has plaintext paragraphs; do not apply modern tag-node
     // serialization to its genuinely owned native editor.
     delete pendingTextById[annotationId];
-    if (typeof text === 'string' && text !== committed.get(annotationId)) pendingTextById[annotationId] = text;
+    if (typeof text === 'string' && text !== nativeText(committed.get(annotationId))) pendingTextById[annotationId] = text;
   }
   return pendingTextById;
+}
+
+// Babel's native turn renders non-string content (a JSON number) as an empty
+// Slate; that rendering of the committed value is not the user's draft.
+function isNativeDraft(text, content) {
+  return text !== nativeText(content) && (typeof content === 'string' || text !== '');
 }
 
 /**
@@ -922,5 +930,6 @@ export { GRADER_PROTOCOL, GRADE_CATEGORIES, GRADE_PREFIXES, validGradeScores, gr
 export { AUDIO_ENHANCEMENT_PROTOCOL_VERSION, AUDIO_ENHANCEMENT_STATE_ATTRIBUTE, AUDIO_ENHANCEMENT_STATE_EVENT, AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_ACTIVE_RESPONSE, readAudioEnhancementState, isAudioEnhancementProgress, isAudioEnhancementStrength } from './audio-enhancement.mjs';
 export { L0_TIMING_STATUS_VERSION, GOLD_DRAFTING_VERSION_ATTRIBUTE, L0_TIMING_STATUS_ATTRIBUTE, L0_TIMING_UPDATE_MESSAGE, L0_TIMING_REPLAY_REQUEST, isL0TimingStatusProgress, isL0TimingStatus, readL0TimingStatus, readGoldDraftingVersion } from './l0-timing-status.mjs';
 export { acquireFeedbackDraftGate, readFeedbackDraftHooks, inspectFeedbackDraftCommit } from './feedback-draft.mjs';
+export { isNativeText, nativeText } from './native-text.mjs';
 export { cropErrorDiffContext, cropAlignedErrorDiffContext, estimateErrorDiffClip, alignErrorDiffContext, segmentErrorDiffContext, ErrorDiffAlignmentMiss, ErrorDiffClipMiss, nextErrorDiffClip } from './error-diff.mjs';
 export { ERROR_TASK_CHANGE_EVENT, ERROR_TASK_CANCEL_EVENT, ERROR_TASK_STATE_EVENT, ERROR_TASK_STATE_ATTRIBUTE, ERROR_TASK_NATIVE_REQUEST, ERROR_TASK_NATIVE_RESPONSE, sameErrorTaskIdentity, validErrorDiffAlignment, readErrorTaskState, subscribeErrorTaskState } from './error-task-state.mjs';

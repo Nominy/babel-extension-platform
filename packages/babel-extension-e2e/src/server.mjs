@@ -96,7 +96,10 @@ function validateAnnotations(rows) {
     requireObject(row); requireString(row.id, 'annotation.id');
     if (ids.has(row.id)) throw new HttpError(400, `Duplicate annotation id: ${row.id}`);
     ids.add(row.id);
-    if (typeof row.content !== 'string') throw new HttpError(400, 'annotation.content must be a string');
+    // Babel delivers (and saves back) a digit-only segment text as a JSON number.
+    if (typeof row.content !== 'string' && !(typeof row.content === 'number' && Number.isFinite(row.content))) {
+      throw new HttpError(400, 'annotation.content must be a string or a digit-only number');
+    }
     if (row.type === 'transcription' && (!Number.isFinite(row.startTimeInSeconds) || !Number.isFinite(row.endTimeInSeconds) || row.startTimeInSeconds < 0 || row.endTimeInSeconds <= row.startTimeInSeconds)) throw new HttpError(400, `Invalid annotation time range: ${row.id}`);
   }
 }

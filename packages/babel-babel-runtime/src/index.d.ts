@@ -25,7 +25,8 @@ export interface BabelNativeAnnotationMetadata {
 export interface BabelNativeAnnotation {
   id: string;
   type: string;
-  content: string | null;
+  /** A JSON number for digit-only texts; read through `nativeText`. */
+  content: string | number | null;
   processedRecordingId: string | null;
   startTimeInSeconds: number | null;
   endTimeInSeconds: number | null;
@@ -247,6 +248,7 @@ export { GRADER_PROTOCOL, GRADE_CATEGORIES, GRADE_PREFIXES, validGradeScores, gr
 export { AUDIO_ENHANCEMENT_PROTOCOL_VERSION, AUDIO_ENHANCEMENT_STATE_ATTRIBUTE, AUDIO_ENHANCEMENT_STATE_EVENT, AUDIO_ENHANCEMENT_ACTIVE_REQUEST, AUDIO_ENHANCEMENT_ACTIVE_RESPONSE, readAudioEnhancementState, isAudioEnhancementProgress, isAudioEnhancementStrength, type AudioEnhancementProgress, type AudioEnhancementCacheStatus, type AudioEnhancementState, type AudioEnhancementTrackMetadata, type AudioEnhancementChunk, type AudioEnhancementResult, type ActiveAudioRequest, type ActiveAudioTrack, type ActiveAudioResponse } from './audio-enhancement';
 export { L0_TIMING_STATUS_VERSION, GOLD_DRAFTING_VERSION_ATTRIBUTE, L0_TIMING_STATUS_ATTRIBUTE, L0_TIMING_UPDATE_MESSAGE, L0_TIMING_REPLAY_REQUEST, isL0TimingStatusProgress, isL0TimingStatus, readL0TimingStatus, readGoldDraftingVersion, type L0TimingStatus, type L0TimingStatusProgress, type L0TimingReplayRequest } from './l0-timing-status';
 export { acquireFeedbackDraftGate, readFeedbackDraftHooks, inspectFeedbackDraftCommit } from './feedback-draft';
+export { isNativeText, nativeText, type BabelNativeText } from './native-text';
 export type { FeedbackDraftGate, FeedbackDraftGateDiagnostics, FeedbackDraftCommit, FeedbackDraftHooks } from './feedback-draft';
 export * from './error-diff.mjs';
 export * from './error-task-state.mjs';
