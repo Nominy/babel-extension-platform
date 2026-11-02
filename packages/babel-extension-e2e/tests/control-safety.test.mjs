@@ -156,6 +156,25 @@ test('project style guide returns renderable local content, typed dates and owne
   assert.equal(JSON.parse(failed.body).error.json.message, 'Guide unavailable');
 });
 
+test('Helper diagnostics reports are accepted with 204 for Helper\'s extension origin and recorded for specs', async (t) => {
+  const server = await startScenarioServer();
+  t.after(() => server.close());
+  const origin = 'chrome-extension://dldjgploldmldipplklepcpjdjhehald';
+  const post = body => fetch(`${server.url}/api/helper/diagnostics`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin }, body: JSON.stringify(body)
+  });
+  const report = { schema: 'babel-helper-diagnostics-v1', helperVersion: '1.0.320', goldVersion: null, browserMajor: 142,
+    checks: [{ id: 'timestamps', status: 'failed', reason: 'gold-missing' }] };
+  const accepted = await post(report);
+  assert.equal(accepted.status, 204);
+  assert.equal(accepted.headers.get('access-control-allow-origin'), origin);
+  assert.equal((await post({ ...report, schema: 'other' })).status, 400);
+  const { calls } = JSON.parse((await rawRequest(server.url, '/__e2e__/state')).body);
+  const recorded = calls.filter(call => call.path === '/api/helper/diagnostics');
+  assert.deepEqual(recorded.map(({ body, outcome }) => ({ body, outcome })), [
+    { body: report, outcome: 'success' }, { body: { ...report, schema: 'other' }, outcome: 'error' }]);
+});
+
 test('enhancement fixture verifies Original bytes, returns same-clock PCM and protects queue ownership', async (t) => {
   const server = await startScenarioServer();
   t.after(() => server.close());

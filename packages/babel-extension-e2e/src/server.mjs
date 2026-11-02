@@ -466,6 +466,12 @@ export async function startScenarioServer(options = {}) {
       requireObject(body); if (!Array.isArray(body.groups) || !body.groups.length) throw new HttpError(400, 'Redistribution groups must be a non-empty array');
       return generated('broker-redistribute', body, parsed, req);
     }
+    if (path === '/api/helper/diagnostics' && method === 'POST') {
+      // Helper's anonymous startup-check report (review-backend contract); specs read it from state.calls.
+      requireObject(body);
+      if (body.schema !== 'babel-helper-diagnostics-v1' || !Array.isArray(body.checks) || !body.checks.length) throw new HttpError(400, 'Invalid Helper diagnostics report');
+      res.writeHead(204); res.end(); return { accepted: true };
+    }
     if (path.startsWith('/v1/e2e/')) return sharedE2E.route(path, method, req, url, parsed, control);
     if (path === '/v1/enhance' && method === 'POST') {
       if (ai !== 'placeholder') throw new HttpError(400, 'Synthetic enhancement is restricted to the explicit placeholder inference mode');
