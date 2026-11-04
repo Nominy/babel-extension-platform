@@ -1,0 +1,2 @@
+# Checksummed recreation inputs must round-trip byte-for-byte, including on Windows.
+packages/babel-extension-e2e/fixtures/recreation/** -text

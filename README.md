@@ -152,6 +152,11 @@ are marked `e2eFixture`. Scenario `remoteGpu` (reset overrides or live
 
 Normal runs use pinned recreation data, not a local capture checkout. After intentionally updating the recovered source, run `npm run snapshot:refresh --workspace @nominy/babel-extension-e2e`, then `npm run e2e:install:recreation`.
 
+The snapshot subtree is byte-pinned with `.gitattributes` (`-text`), so Windows
+`core.autocrlf` cannot rewrite its checksummed inputs. If an older checkout already
+has converted bytes, restore the indexed fixture bytes; do not regenerate checksums
+to bless a line-ending-only corruption.
+
 The active fixture is the 2026-10-24 captured editor, module `72857`, with
 annotation sections and Slate text editing. All four browser projects use it;
 `--grader` adds the Review Grader cases. Submission checks use genuine local
