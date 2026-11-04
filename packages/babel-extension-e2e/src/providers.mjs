@@ -32,11 +32,15 @@ function response(body, mode = 'placeholder', status = 200, headers = {}) {
 function summary(rows) {
   return { totalRows: rows.length, rewrittenRows: rows.filter(r => r.status === 'rewritten').length, unchangedRows: rows.filter(r => r.status === 'unchanged').length, failedRows: rows.filter(r => r.status === 'failed').length, anomalyCounts: {} };
 }
-/** Placeholder learned rows of the declared Original lanes (1 or 2), inside the scenario's voiced windows. */
+/** Placeholder learned rows of the declared Original lanes (1 or 2), inside the scenario's voiced windows. Each lane's
+ * rows are anchored by its stable identity (rank of its lane key), never by upload order: capture order varies. */
 function learnedRows(body) {
   assert(Array.isArray(body.tracks) && body.tracks.length >= 1 && body.tracks.length <= 2, 'Shared E2E timing requires one or two Original tracks.');
-  const task = identifier(body.taskId);
-  return body.tracks.flatMap((track, lane) => [0, 1].map(index => ({ id: `e2e-${task}-${lane + 1}-${index + 1}`, lane: track.lane, startSeconds: lane * 5 + index * 3 + 0.6, endSeconds: lane * 5 + index * 2.5 + 2.4, text: `${marker} Тестовая запись ${lane + 1} ${index + 1}.` })));
+  const task = identifier(body.taskId), ranks = body.tracks.map(track => String(track.lane)).sort();
+  return body.tracks.flatMap(track => {
+    const lane = ranks.indexOf(String(track.lane));
+    return [0, 1].map(index => ({ id: `e2e-${task}-${lane + 1}-${index + 1}`, lane: track.lane, startSeconds: lane * 5 + index * 3 + 0.6, endSeconds: lane * 5 + index * 2.5 + 2.4, text: `${marker} Тестовая запись ${lane + 1} ${index + 1}.` }));
+  });
 }
 function tokensForRows(rows) {
   return rows.flatMap(row => {

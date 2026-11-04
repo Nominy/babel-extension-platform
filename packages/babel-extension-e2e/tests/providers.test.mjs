@@ -57,6 +57,20 @@ test('default inference never reads credentials or accesses network and produces
   await assert.rejects(gateway.request({ kind: 'unknown' }), /Unknown inference kind/);
 });
 
+test('placeholder Remote GPU timing anchors each lane by its identity, not by upload order', async () => {
+  const gateway = await createProviderGateway({ environment: {}, fetch() { throw new Error('network forbidden'); } });
+  const byLane = async tracks => Object.fromEntries((await gateway.request({ kind: 'e2e-transcribe', body: { ...payload, tracks } })).body.tracks
+    .map(track => [track.lane, track.tokens]));
+  const forward = await byLane(payload.tracks), reversed = await byLane([...payload.tracks].reverse());
+  assert.deepEqual(reversed, forward);
+  // A lane's words stay where its preserved native row expects them (speaker-1 from 0.6 s), whatever arrived first.
+  assert.equal(reversed['speaker-1'][0].startSeconds, 0.6);
+  assert.equal(reversed['speaker-2'][0].startSeconds, 5.6);
+  // A single captured lane keeps the first-lane window, whichever speaker it is.
+  const single = await byLane([payload.tracks[1]]);
+  assert.equal(single['speaker-2'][0].startSeconds, 0.6);
+});
+
 test('real modes reject missing prerequisites without inference or implicit environment opt-in', async () => {
   const denied = () => { throw new Error('network forbidden'); };
   await assert.rejects(createProviderGateway({ ai: 'openrouter', fetch: denied }), /openrouter-model/);
