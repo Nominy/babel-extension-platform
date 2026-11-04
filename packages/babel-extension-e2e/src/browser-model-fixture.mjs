@@ -52,7 +52,8 @@ function runtimeSidecar(head, decode, e2e, graph, llm) {
  */
 export async function browserModelFixture(inferenceError = false) {
   const { createSyntheticPrivateBundle } = await goldBundleFixtures();
-  const decode = JSON.parse(await readFile(path.join(productDir('gold'), 'tests/fixtures/e2e/e2e-tag.json'), 'utf8'));
+  // The decode sidecar fixture ships with Gold's inference core package (@nominy/babel-inference-core).
+  const decode = JSON.parse(await readFile(productRequire('gold').resolve('@nominy/babel-inference-core/test-fixtures/e2e/e2e-tag.json'), 'utf8'));
   const base = createSyntheticPrivateBundle(LABEL);
   // The CTC head of Gold's default synthetic sidecar (LLM-text releases); the graph identity is the bundle's own.
   const head = JSON.parse(Buffer.from(base.contents[SIDECAR_PATH]).toString('utf8'));

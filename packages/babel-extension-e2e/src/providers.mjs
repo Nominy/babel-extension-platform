@@ -267,19 +267,31 @@ export async function createProviderGateway(options = {}) {
  * Replace only heavyweight model execution (shared encoder, row/edge heads, LFM3 text decoder, word LM and offline
  * morphology); preserve native decode, resampling, the ASR frontend DSP, row assembly, decode records, hydration,
  * rendering and offscreen transport. `ts` is Gold's own TypeScript, so the parse matches the compiler that builds
- * this source.
+ * this source. Pure decode/record seams live in `@nominy/babel-inference-core`; the runtime imports them, so a
+ * replaced imported seam is renamed at its import and declared locally in its place.
  */
 export function browserInferencePlaceholderSource(source, ts) {
   const file = ts.createSourceFile('local-model-runtime.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   assert(file.parseDiagnostics.length === 0, 'Cannot parse the current browser inference runtime.');
-  const replacements = new Map();
+  const replacements = new Map(), localSeams = [];
   const replaceFunction = (name, replacement) => {
     const declarations = file.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
     assert(declarations.length === 1, `Cannot locate unique browser inference seam: ${name}`);
     const node = declarations[0];
     replacements.set(node.getStart(file), { end: node.end, replacement });
   };
-  replacements.set(0, { end: 0, replacement: `import { segmentationActivityThreshold } from './local-e2e-segmentation';\n` });
+  const replaceImportedFunction = (name, replacement) => {
+    const elements = file.statements.filter(ts.isImportDeclaration).flatMap(node => {
+      const bindings = node.importClause?.namedBindings;
+      return bindings && ts.isNamedImports(bindings) && !node.importClause.isTypeOnly ? [...bindings.elements] : [];
+    }).filter(element => element.name.text === name && !element.isTypeOnly);
+    assert(elements.length === 1, `Cannot locate unique imported browser inference seam: ${name}`);
+    const element = elements[0];
+    replacements.set(element.getStart(file), { end: element.end, replacement: `${element.propertyName?.text ?? name} as e2eReplaced_${name}` });
+    localSeams.push(replacement);
+  };
+  replacements.set(0, { end: 0, replacement: `import { segmentationActivityThreshold as e2ePlaceholderActivityThreshold } from '@nominy/babel-inference-core/e2e-segmentation';
+import { e2eLiteralRow as e2ePlaceholderLiteralRow } from '@nominy/babel-inference-core/e2e-literal';\n` });
   // This is a marked test-boundary adapter, not evidence of GPU execution. Only disposable placeholder builds install
   // it; real-model runs use the unmodified runtime's hardware/dispatch attestation and release hashes.
   replaceFunction('requireHardwareGpu', `async function requireHardwareGpu(_required: number): Promise<void> {
@@ -378,7 +390,7 @@ function e2ePlaceholderFrames(row: LearnedRow, window: RowDecodeWindow, totalFra
     const end = Math.min(own.raw.length, Math.round(Math.max(...scripted.map(word => word.endSeconds ?? own.durationSeconds)) * SAMPLE_RATE));
     rows = scripted.length && end > start ? [{ startSample: start, endSample: end, e2eWords: scripted }] : [];
   } else {
-    const threshold = segmentationActivityThreshold(own.db), probabilities = new Float32Array(own.frames * 3);
+    const threshold = e2ePlaceholderActivityThreshold(own.db), probabilities = new Float32Array(own.frames * 3);
     for (let frame = 0; frame < own.frames; frame++) {
       for (let at = frame * 4; at < Math.min(own.db.length, frame * 4 + 4); at++) if (own.db[at] >= threshold) probabilities[frame * 3] = 1;
     }
@@ -393,7 +405,7 @@ function e2ePlaceholderFrames(row: LearnedRow, window: RowDecodeWindow, totalFra
     completed: rows.length * 2, total: rows.length * 2, unit: 'edges' });
   return rows;
 }`);
-  replaceFunction('timingRowChunk', `function timingRowChunk(own: Pick<SharedLane, 'frames' | 'logProbs' | 'angleLogits'>, row: LearnedRow, segmentIndex: number,
+  replaceImportedFunction('timingRowChunk', `function timingRowChunk(own: Pick<SharedLane, 'frames' | 'logProbs' | 'angleLogits'>, row: LearnedRow, segmentIndex: number,
   window: RowDecodeWindow, model: E2EModel, _resources: E2ETextResources): DecodedChunk {
   const { firstFrame: _firstFrame, frames, ...clock } = window, words = (row as E2EPlaceholderRow).e2eWords ?? E2E_PLACEHOLDER_WORDS;
   const spans = e2ePlaceholderFrames(row, window, own.frames, words.length, words);
@@ -417,7 +429,7 @@ function e2ePlaceholderFrames(row: LearnedRow, window: RowDecodeWindow, totalFra
     if (pipelineTextDecoder) { pipelineTextDecoder.runs++; pipelineTextDecoder.stopped++; }
     pieces.push({ startSample: row.startSample + start, endSample: row.startSample + end, generatedTokens: 0, stoppedBy: 'stop' });
   }
-  const { firstFrame: _firstFrame, frames, ...clock } = window, literal = e2eLiteralRow(text, model.targets!.document);
+  const { firstFrame: _firstFrame, frames, ...clock } = window, literal = e2ePlaceholderLiteralRow(text, model.targets!.document);
   const spans = e2ePlaceholderFrames(row, window, own.frames, literal.units.length, words);
   return { segmentIndex, ...clock, frames, text, alignment: 'uniform', approximateUnits: [], pieces,
     units: literal.units.map((unit, index) => ({ text: unit.surface, startFrame: spans[index]![0], endFrame: spans[index]![1] })) };
@@ -454,7 +466,7 @@ function e2ePlaceholderFrames(row: LearnedRow, window: RowDecodeWindow, totalFra
   }).catch(error => { e2eSearchPromise = null; throw error; });
   return e2eSearchPromise;
 }`);
-  let output = source;
+  let output = source + localSeams.map(seam => `\n${seam}\n`).join('');
   for (const [start, { end, replacement }] of [...replacements].sort(([left], [right]) => right - left)) {
     output = output.slice(0, start) + replacement + output.slice(end);
   }
