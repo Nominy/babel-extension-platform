@@ -271,17 +271,32 @@ export async function createProviderGateway(options = {}) {
  * Replace only heavyweight model execution (shared encoder, row/edge heads, LFM3 text decoder, word LM and offline
  * morphology); preserve native decode, resampling, the ASR frontend DSP, row assembly, decode records, hydration,
  * rendering and offscreen transport. `ts` is Gold's own TypeScript, so the parse matches the compiler that builds
- * this source. Pure decode/record seams live in `@nominy/babel-inference-core`; the runtime imports them, so a
- * replaced imported seam is renamed at its import and declared locally in its place.
+ * this source. Pure decode/record seams live in `@nominy/babel-inference-core`; imported replacements are
+ * declared inside the shared runtime factory so they retain its per-host state and generated helpers.
  */
 export function browserInferencePlaceholderSource(source, ts) {
-  const file = ts.createSourceFile('local-model-runtime.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const file = ts.createSourceFile('runtime.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   assert(file.parseDiagnostics.length === 0, 'Cannot parse the current browser inference runtime.');
-  const replacements = new Map(), localSeams = [];
+  const replacements = new Map(), localSeams = [], declarations = new Map();
+  const visit = node => {
+    if (ts.isFunctionDeclaration(node) && node.name) {
+      const named = declarations.get(node.name.text) ?? [];
+      named.push(node);
+      declarations.set(node.name.text, named);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  const uniqueFunction = name => {
+    const named = declarations.get(name) ?? [];
+    assert(named.length === 1, `Cannot locate unique browser inference seam: ${name}`);
+    return named[0];
+  };
+  const factory = uniqueFunction('createInferenceRuntime');
+  assert(factory.body, 'Browser inference factory has no body.');
   const replaceFunction = (name, replacement) => {
-    const declarations = file.statements.filter(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
-    assert(declarations.length === 1, `Cannot locate unique browser inference seam: ${name}`);
-    const node = declarations[0];
+    const node = uniqueFunction(name);
+    assert(node.parent === factory.body, `Browser inference seam is outside the runtime factory scope: ${name}`);
     replacements.set(node.getStart(file), { end: node.end, replacement });
   };
   const replaceImportedFunction = (name, replacement) => {
@@ -303,15 +318,15 @@ import { e2eLiteralRow as e2ePlaceholderLiteralRow } from '@nominy/babel-inferen
     description: 'Synthetic inference boundary; not hardware evidence', isFallbackAdapter: false as const, shaderF16: true as const,
     maxBufferSize: Number.MAX_SAFE_INTEGER, maxStorageBufferBindingSize: Number.MAX_SAFE_INTEGER });
 }`);
-  replaceFunction('encodeSharedLane', `async function encodeSharedLane(lane: string, captured: CapturedAudioTrack, maxDurationSeconds: number | null,
-  _model: E2EModel, angles: boolean, callbacks?: L0TimingRequestCallbacks): Promise<SharedLane> {
+  replaceFunction('encodeSharedLane', `async function encodeSharedLane(lane: string, captured: InferenceAudioTrack, maxDurationSeconds: number | null,
+  _model: E2EModel, angles: boolean, callbacks?: InferenceCallbacks): Promise<SharedLane> {
   activePipelineLane = lane;
   if (!captured.originalBlob?.size) throw new Error(\`Audio for speaker "\${lane}" is missing. Reload the task and try again.\`);
   emitInferenceProgress(callbacks, { phase: 'decoding-audio', lane, completed: 0, total: 1, unit: 'lanes' });
   const audio = await prepareDraftAudio(captured.originalBlob, maxDurationSeconds), frames = sharedFrameCount(audio.raw.length);
   pipelineAudioInputs.push(Object.freeze({ lane, ...audio.inputAudio }));
   emitInferenceProgress(callbacks, { phase: 'decoding-audio', lane, completed: 1, total: 1, unit: 'lanes' });
-  if ((await getCachedBundleDescriptor(LOCAL_MODEL_BASE_URL))?.source.e2e[${JSON.stringify(E2E_INFERENCE_ERROR_MARKER)}]) {
+  if ((await dependencies.modelFiles.getDescriptor())?.source.e2e[${JSON.stringify(E2E_INFERENCE_ERROR_MARKER)}]) {
     throw new Error('[E2E placeholder] Controlled model inference failure.');
   }
   // Placeholder rows and text read no encoder output, so the lane caches no features or scores.
@@ -383,7 +398,7 @@ function e2ePlaceholderFrames(row: LearnedRow, window: RowDecodeWindow, totalFra
 }`);
   // Without a row head, rows follow the lane energy: a 40 ms frame is inside when one of its 10 ms frames clears the
   // lane's activity threshold. Gold's candidate decoder, RMS refinement and edge fallback padding stay real.
-  replaceFunction('inferLearnedRows', `async function inferLearnedRows(own: SharedLane, _other: SharedLane | null, callbacks?: L0TimingRequestCallbacks): Promise<LearnedRow[]> {
+  replaceFunction('inferLearnedRows', `async function inferLearnedRows(own: SharedLane, _other: SharedLane | null, callbacks?: InferenceCallbacks): Promise<LearnedRow[]> {
   if (!own.frames) return [];
   await getSegmentationModel();
   await e2ePlaceholderGraphRun('segmentation');
@@ -419,7 +434,7 @@ function e2ePlaceholderFrames(row: LearnedRow, window: RowDecodeWindow, totalFra
   // The LLM row text is the row's words verbatim; units are the literal parser's surfaces of that text, so the decode
   // record, hydration and rendering stay Gold's own.
   replaceFunction('transcribeLlmRow', `async function transcribeLlmRow(own: SharedLane, rows: readonly LearnedRow[], segmentIndex: number, _decoder: Lfm3Decoder,
-  model: E2EModel, _resources: E2ETextResources, callbacks?: L0TimingRequestCallbacks): Promise<DecodedLlmChunk | null> {
+  model: E2EModel, _resources: E2ETextResources, callbacks?: InferenceCallbacks): Promise<DecodedLlmChunk | null> {
   const row = rows[segmentIndex]!;
   const window = rowDecodeWindow(row, own.frames, rows[segmentIndex - 1]?.endSample ?? null, rows[segmentIndex + 1]?.startSample ?? null);
   if (!window) return null;
@@ -470,7 +485,9 @@ function e2ePlaceholderFrames(row: LearnedRow, window: RowDecodeWindow, totalFra
   }).catch(error => { e2eSearchPromise = null; throw error; });
   return e2eSearchPromise;
 }`);
-  let output = source + localSeams.map(seam => `\n${seam}\n`).join('');
+  replacements.set(factory.body.getStart(file) + 1, { end: factory.body.getStart(file) + 1,
+    replacement: localSeams.map(seam => `\n${seam}\n`).join('') });
+  let output = source;
   for (const [start, { end, replacement }] of [...replacements].sort(([left], [right]) => right - left)) {
     output = output.slice(0, start) + replacement + output.slice(end);
   }

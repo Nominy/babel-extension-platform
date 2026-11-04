@@ -224,10 +224,20 @@ inside disposable artifacts; production release hashes and model verification
 are untouched. The placeholder bundle is Gold's own synthetic bundle
 (`tests/fixtures/local-model-bundle.ts`, loaded with Gold's `tsx`) with a
 runtime e2e-tag sidecar, so it follows the checkout's release files and passes
-Gold's install-time shape admission. The placeholder runtime replaces neural
-execution only (shared encoder, row/edge heads, LFM3 text decoder, word LM,
-morphology): rows follow lane energy and read `тестовая запись e2e` unless a
-spec scripts per-lane words (`E2E_LOCAL_ASR`).
+Gold's install-time shape admission. Runtime execution is owned by
+`@nominy/babel-inference-runtime`; Gold's `src/core/inference-host.ts` supplies
+product dependencies and owns the host instance. Placeholder assembly copies
+the installed runtime's `src` into a fresh build-owned directory, rewrites only
+that copy, and redirects only the copied Gold host's runtime import. Installed
+packages and dependency junctions are never rewritten. Real-model builds keep
+the original package import and unmodified runtime.
+The placeholder replaces factory-scoped neural execution only (shared encoder,
+row/edge heads, LFM3 text decoder, word LM, morphology): rows follow lane energy
+and read `тестовая запись e2e` unless a spec scripts per-lane words (`E2E_LOCAL_ASR`).
+Native audio decode/resampling, ASR frontend DSP, decode records, hydration,
+rendering and offscreen transport remain real; synthetic placement markers are
+not GPU execution evidence. Provider tests compile the assembled Gold host in
+both modes and exercise native PCM/duration/error behavior without model execution.
 Automatic enhancement remains enabled, using the deterministic
 authenticated HTTP fixture by default rather than silently running a real GPU
 model. Its same-clock half-amplitude PCM exercises transport, cache, native

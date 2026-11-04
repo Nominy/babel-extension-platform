@@ -1,4 +1,4 @@
-import { access, cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -61,9 +61,32 @@ async function copyBuildInputs(source, destination) {
   // package-lock.json: Gold's build hashes it into its application source identity.
   for (const name of ['src', 'scripts', 'assets', 'models', 'vendor', 'icons', 'options.html', 'popup.html', 'manifest.json', 'model-release.json', 'package.json', 'package-lock.json', 'tsconfig.json', 'esbuild.config.mjs']) {
     try { await access(path.join(source, name)); } catch { continue; }
-    await cp(path.join(source, name), path.join(destination, name), { recursive: true });
+    await cp(path.join(source, name), path.join(destination, name), { recursive: true, dereference: true });
   }
   await linkDependencies(path.join(source, 'node_modules'), path.join(destination, 'node_modules'));
+}
+
+/** Rewrite only owned copies: node_modules may be a junction into an installed workspace. */
+export async function stageBrowserInferencePlaceholder(work) {
+  const { browserInferencePlaceholderSource } = await import('./providers.mjs');
+  const requireGold = productRequire('gold'), ts = requireGold('typescript');
+  const installedRuntime = requireGold.resolve('@nominy/babel-inference-runtime/runtime');
+  const hostFile = path.join(work, 'src/core/inference-host.ts');
+  const source = await readFile(hostFile, 'utf8');
+  const host = ts.createSourceFile(hostFile, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  if (host.parseDiagnostics.length) throw new Error('Cannot parse the copied Gold inference host.');
+  const imports = host.statements.filter(node => ts.isImportDeclaration(node)
+    && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text === '@nominy/babel-inference-runtime/runtime');
+  if (imports.length !== 1) throw new Error('Cannot locate unique Gold inference runtime import.');
+  // Fresh directory + dereferenced inputs ensure no rewrite can follow a package symlink.
+  const stagedSource = await mkdtemp(path.join(work, 'src/.e2e-inference-runtime-'));
+  await cp(path.dirname(installedRuntime), stagedSource, { recursive: true, dereference: true });
+  const runtime = path.join(stagedSource, path.basename(installedRuntime));
+  await writeFile(runtime, browserInferencePlaceholderSource(await readFile(runtime, 'utf8'), ts));
+  const specifier = imports[0].moduleSpecifier;
+  const relative = path.relative(path.dirname(hostFile), runtime).split(path.sep).join('/');
+  await writeFile(hostFile, source.slice(0, specifier.getStart(host)) + JSON.stringify(relative.startsWith('.') ? relative : `./${relative}`) + source.slice(specifier.end));
+  return runtime;
 }
 
 async function stageManifest(name, directory) {
@@ -89,9 +112,8 @@ export async function buildExtensions({ directory, browserModels = 'placeholder'
     const work = path.join(directory, 'build', name);
     await copyBuildInputs(source, work);
     if (name === 'gold' && browserModels === 'placeholder') {
-      const [{ browserInferencePlaceholderSource }, { browserModelFixture }] = await Promise.all([import('./providers.mjs'), import('./browser-model-fixture.mjs')]);
-      const inference = path.join(work, 'src/core/local-model-runtime.ts');
-      await writeFile(inference, browserInferencePlaceholderSource(await readFile(inference, 'utf8'), productRequire('gold')('typescript')));
+      const { browserModelFixture } = await import('./browser-model-fixture.mjs');
+      await stageBrowserInferencePlaceholder(work);
       // Only the disposable test build accepts these explicitly synthetic graph and
       // resource hashes. Production release identities and verification remain untouched.
       const releaseFile = path.join(work, 'model-release.json');

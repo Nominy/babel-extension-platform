@@ -3,6 +3,12 @@ import { Agent, createServer, request as httpRequest } from 'node:http';
 import { once } from 'node:events';
 import test from 'node:test';
 import { text as responseText } from 'node:stream/consumers';
+import { cp, mkdtemp, readFile, rm, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { createHash } from 'node:crypto';
+import { linkDependencies, productDir, productRequire, stageBrowserInferencePlaceholder } from '../src/build.mjs';
 import { startNetworkFence } from '../src/runner.mjs';
 import { createProviderGateway, PLACEHOLDER_MODEL, browserModelInitScript } from '../src/providers.mjs';
 
@@ -336,4 +342,55 @@ test('closing one network fence releases its upstream sockets without borrowing 
   const response = await throughFence(second, `${local.url}/grade`);
   assert.equal(response.statusCode, 404);
   assert.deepEqual(JSON.parse(await responseText(response)), { error: 'Not deployed' });
+});
+
+test('assembled Gold hosts preserve native PCM and reject invalid audio in real and disposable placeholder modes', async t => {
+  const gold = productDir('gold'), requireGold = productRequire('gold');
+  const installedRuntime = requireGold.resolve('@nominy/babel-inference-runtime/runtime');
+  const originalRuntime = await readFile(installedRuntime);
+  const originalHost = await readFile(path.join(gold, 'src/core/inference-host.ts'));
+  const { build } = requireGold('esbuild');
+  const { inferenceRuntimeBuildOptions } = await import(pathToFileURL(path.join(gold, 'scripts/inference-runtime-build.mjs')).href);
+  // PCM16 is real audio transport, not a replaced decoder/DSP boundary.
+  const samples = Int16Array.from({ length: 1600 }, (_, index) => index % 2 ? 8192 : -8192);
+  const wav = Buffer.alloc(44 + samples.byteLength);
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24); wav.writeUInt32LE(32000, 28); wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(samples.byteLength, 40);
+  samples.forEach((sample, index) => wav.writeInt16LE(sample, 44 + index * 2));
+  const expectedPcm = Float32Array.from(samples, sample => sample / 32768);
+  const expectedSha256 = createHash('sha256').update(new Uint8Array(expectedPcm.buffer)).digest('hex');
+  for (const mode of ['real', 'placeholder']) await t.test(mode, async t => {
+    const work = await mkdtemp(path.join(tmpdir(), 'babel-provider-host-'));
+    const dependencies = path.join(work, 'node_modules');
+    t.after(async () => {
+      // Unlink the junction itself before removing owned inputs; never traverse installed dependencies.
+      await unlink(dependencies).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      await rm(work, { recursive: true, force: true });
+    });
+    await cp(path.join(gold, 'src'), path.join(work, 'src'), { recursive: true, dereference: true });
+    for (const name of ['package.json', 'tsconfig.json', 'model-release.json']) await cp(path.join(gold, name), path.join(work, name));
+    await linkDependencies(path.join(gold, 'node_modules'), dependencies);
+    if (mode === 'placeholder') await stageBrowserInferencePlaceholder(work);
+    const bundle = await build({
+      ...inferenceRuntimeBuildOptions,
+      absWorkingDir: work, entryPoints: ['src/core/inference-host.ts'],
+      bundle: true, write: false, platform: 'browser', format: 'esm', target: 'chrome114',
+      conditions: ['onnxruntime-web-use-extern-wasm'],
+      define: { ...inferenceRuntimeBuildOptions.define, __BABEL_DEV_LOCAL_MODEL_URL__: '""', __BABEL_PRIVATE_VALIDATION_BUILD__: 'false' },
+    });
+    const { localInference } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+    t.after(() => localInference.dispose());
+    const prepared = await localInference.testing.prepareDraftAudio(new Blob([wav]), null);
+    assert.deepEqual(prepared.raw, expectedPcm);
+    assert.equal(prepared.pcmSha256, expectedSha256);
+    assert.equal(prepared.durationSeconds, 0.1);
+    assert.deepEqual(prepared.inputAudio, { decoder: 'native-wav', decodedSampleRate: 16000, exactNativeRate: true });
+    await assert.rejects(localInference.testing.prepareDraftAudio(new Blob([])), /empty/i);
+    await assert.rejects(localInference.testing.prepareDraftAudio(new Blob([wav]), 0.05), /Choose one up to/);
+    await assert.rejects(localInference.testing.prepareDraftAudio(new Blob([wav.subarray(0, -1)])), /truncated/);
+    assert.deepEqual(await readFile(installedRuntime), originalRuntime, 'assembly must never modify the installed runtime');
+    assert.deepEqual(await readFile(path.join(gold, 'src/core/inference-host.ts')), originalHost, 'assembly must never modify the source host');
+  });
 });
