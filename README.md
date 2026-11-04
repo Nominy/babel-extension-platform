@@ -98,6 +98,11 @@ npm run e2e -- appearance.spec.mjs --headed
 
 For Review Grader, also run `npm --prefix ../../reviewer/babel-review-grader-extension ci --ignore-scripts`, then `npm run e2e -- --grader`.
 
+To verify a committed Gold checkout without touching concurrent working-tree edits,
+set `BABEL_E2E_GOLD_DIR` to that checkout's absolute directory. Its sources, model
+fixtures, dependencies and Playwright specs are selected together; install its
+dependencies first. Helper and Review continue using their normal sibling checkouts.
+
 `npm run e2e -- --help` lists options without builds, services, or a browser. Runs use temporary builds/profiles and muted Chromium, never a user Chrome profile. Native extension permission-dialog checks are headless-only. Failure screenshots, scenario state and browser/network diagnostics are retained under `packages/babel-extension-e2e/node_modules/.cache/babel-e2e`; the output prints the directory.
 
 Detailed tracing is off by default to avoid recording full DOM/network snapshots

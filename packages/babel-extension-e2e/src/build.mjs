@@ -23,8 +23,10 @@ const products = {
   gold: 'drafting/gold-drafting-extension',
   review: 'reviewer/review-interceptor-extension'
 };
-/** A sibling extension checkout, and module resolution from its own installed dependencies. */
-export const productDir = name => path.join(repositoryDir, products[name]);
+/** A sibling checkout (or explicit isolated Gold checkout), including its dependencies and specs. */
+export const productDir = name => name === 'gold' && process.env.BABEL_E2E_GOLD_DIR
+  ? path.resolve(process.env.BABEL_E2E_GOLD_DIR)
+  : path.join(repositoryDir, products[name]);
 export const productRequire = name => createRequire(path.join(productDir(name), 'package.json'));
 
 export async function requirePath(filename, instruction) {
