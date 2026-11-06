@@ -896,7 +896,8 @@ export function parseBabelRoute(
   const url = input instanceof URL ? input : new URL(String(input), origin);
   return {
     reviewActionId: url.searchParams.get('reviewActionId') || '',
-    isTranscriptionRoute: /^\/transcription(?:\/|$)/.test(url.pathname)
+    isTranscriptionRoute: /^\/transcription(?:\/|$)/.test(url.pathname) ||
+      /^\/projects\/[^/]+\/work\/?$/.test(url.pathname)
   };
 }
 

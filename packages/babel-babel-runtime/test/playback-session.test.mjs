@@ -454,6 +454,11 @@ test('playback and track capabilities survive UI commits but retire on native so
   ];
   const controls = ['a', 'b'].map((id, index) => model.fiber({
     track: { id, label: `Speaker ${index + 1}` }, collapsed: false, muted: false,
+    isolation: {
+      hearsOnlyThis: false, showsOnlyThis: false,
+      onHearOnlyThis() { assert.fail('Mute must not invoke the native solo command'); },
+      onShowOnlyThis() { assert.fail('Collapse must not invoke the native isolation command'); }
+    },
     verticalZoom: 20, onToggleCollapse() {},
     onToggleMute() { controls[index].props.muted = !controls[index].props.muted; }, onAdjustVerticalZoom() {}
   }));
@@ -469,6 +474,10 @@ test('playback and track capabilities survive UI commits but retire on native so
   assert.equal(readBabelTrackBindings(model.document).tracks[0].muted, true,
     'the deployed mute callback and committed mute state belong to the requested lane');
   assert.equal(readBabelTrackBindings(model.document).tracks[1].muted, false);
+  controls[0].props.isolation.hearsOnlyThis = true;
+  controls[0].props.muted = false;
+  assert.equal(readBabelTrackBindings(model.document).tracks[0].muted, false,
+    'native hearsOnlyThis is solo state, never a substitute for muted');
   controls[0].props = { ...controls[0].props, collapsed: true, muted: true, verticalZoom: 40 };
   model.editor.props.transcriptionChunkProcessedRecordings =
     model.editor.props.transcriptionChunkProcessedRecordings.map(recording => ({ ...recording }));

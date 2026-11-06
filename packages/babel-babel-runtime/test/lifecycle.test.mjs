@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPageBridge, registerDomLifecycle } from '../src/index.mjs';
+import { createPageBridge, parseBabelRoute, registerDomLifecycle } from '../src/index.mjs';
+
+test('editor routes include project work entries but exclude unrelated project pages', () => {
+  for (const path of ['/transcription', '/transcription/', '/transcription/RU-tx-gold-non-bg',
+    '/projects/project-id/work', '/projects/project-id/work/']) {
+    for (const input of [path, new URL(`${path}?reviewActionId=current-task&noredirect=1#turn`, 'https://dashboard.babel.audio')]) {
+      const route = parseBabelRoute(input);
+      assert.equal(route.isTranscriptionRoute, true, String(input));
+      assert.equal(route.reviewActionId, input instanceof URL ? 'current-task' : '');
+    }
+  }
+  for (const path of ['/', '/projects', '/projects/', '/projects/project-id', '/projects/project-id/tasks',
+    '/projects/work', '/projects//work', '/projects/project-id/work/history',
+    '/projects/project-id/workbench', '/transcriptions', '/other/transcription/task']) {
+    assert.equal(parseBabelRoute(`${path}?reviewActionId=current-task`).isTranscriptionRoute, false, path);
+  }
+  assert.equal(parseBabelRoute('/projects/project-id/work').reviewActionId, '',
+    'the project ID is never substituted for native task identity');
+});
 
 test('registerDomLifecycle ensures immediately and on observed DOM churn', () => {
   const calls = [];
