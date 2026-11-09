@@ -142,7 +142,7 @@ export async function startScenarioServer(options = {}) {
     const next = createScenario(name, overrides, baseURL);
     if (next.audio.fixture === 'speech') {
       if (!speech) throw new HttpError(400, "audio.fixture='speech' requires --speech-fixtures=DIR");
-      const normalize = (rows, actionId) => rows.map((row) => ({ ...row, reviewActionId: actionId, type: 'transcription', intensity: null, metadata: { source: 'explicit-local-speech-fixture', lowConfidenceResolved: true }, createdAt: FIXED_TIME, updatedAt: FIXED_TIME }));
+      const normalize = (rows, actionId) => rows.map((row) => ({ ...row, reviewActionId: actionId, type: 'transcription', intensity: null, metadata: { source: 'explicit-local-speech-fixture' }, createdAt: FIXED_TIME, updatedAt: FIXED_TIME }));
       next.audio = { ...next.audio, duration: speech.duration, sampleRate: speech.sampleRate, source: 'explicit-local-speech-fixture' };
       if (!overrides.action?.annotations) next.action.annotations = normalize(speech.annotations, next.action.actionId);
       if (!overrides.referenceAction?.annotations) next.referenceAction.annotations = normalize(speech.referenceAnnotations ?? speech.annotations, next.referenceAction.actionId);
@@ -285,7 +285,6 @@ export async function startScenarioServer(options = {}) {
         if (!document || body.documentId !== document.documentId) throw new HttpError(404, 'Document not found', 'NOT_FOUND');
         return { ...document, body: { kind: 'markdown', content: guide.content } };
       }
-      case 'transcriptions.getChunkConsensus': return state.consensus ?? null;
       case 'transcriptions.isDegradedTranscriptionChunk': return state.degraded ?? false;
       case 'transcriptions.getAssessmentInfo': return state.assessment ?? null;
       case 'transcriptions.getAssessmentAttemptCount': return { attemptCount: state.assessmentAttempts?.length ?? 0 };

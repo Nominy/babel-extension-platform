@@ -17,7 +17,6 @@ export declare function subscribeBabelEditorCommits(
   listener: BabelEditorCommitListener, documentRef?: Document
 ): BabelEditorCommitUnsubscribe;
 export interface BabelNativeAnnotationMetadata {
-  lowConfidenceResolved?: boolean;
   assertedWarnings?: string[];
   assertedWarningInstances?: Record<string, string>;
   [key: string]: unknown;
@@ -123,12 +122,6 @@ export interface BabelNativeTranscriptBindings {
     activeIds: ReadonlySet<string>;
     readOnly: boolean;
     lockSegments: boolean;
-    lowConfidence: {
-      acknowledgeWord(id: string, position: number): void;
-      getAcknowledgedIndices(id: string): number[];
-      getLowConfidenceIndices(id: string): number[];
-      getUnresolvedAnnotationIds(): string[];
-    };
     localEdits: boolean;
     handlers: {
       onActivate(id: string): unknown;
@@ -147,7 +140,6 @@ export interface BabelNativeTranscriptBindings {
       onSegmentsLocked(): void;
       onConfirmWarnings(id: string, reason?: string): void;
       onAnswerPrompt(id: string, prompt: unknown, answer: string): void;
-      onKeepWord(id: string, position: number): void;
       [key: string]: unknown;
     };
     [key: string]: unknown;
@@ -166,7 +158,6 @@ export interface BabelNativeTranscriptBindings {
     remove(id: string): unknown;
     toggleWarningAssertion(id: string, reason?: string): unknown;
     mergeUp(id: string): void;
-    acknowledgeWord(id: string, position: number): void;
     answerSignalPrompt(id: string, prompt: unknown, answer: string): void;
     jumpTo(id: string): void;
     notifySegmentsLocked(): void;

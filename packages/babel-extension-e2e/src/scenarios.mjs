@@ -32,7 +32,7 @@ function mergeScenario(target, patch) {
 function annotation(id, speaker, start, end, content, actionId = IDS.action) {
   return { id, reviewActionId: actionId, type: 'transcription', content, processedRecordingId: `speaker-${speaker}`,
     speaker, speakerId: `speaker-${speaker}`, trackLabel: `Speaker ${speaker}`, startTimeInSeconds: start, endTimeInSeconds: end,
-    intensity: null, metadata: { source: 'synthetic-e2e', lowConfidenceResolved: true }, createdAt: FIXED_TIME, updatedAt: FIXED_TIME };
+    intensity: null, metadata: { source: 'synthetic-e2e' }, createdAt: FIXED_TIME, updatedAt: FIXED_TIME };
 }
 function recordings(duration, baseURL) {
   return [1, 2].map((speaker) => ({ id: `recording-${speaker}`, transcriptionChunkId: IDS.chunk,
