@@ -71,7 +71,7 @@ test('Classic keeps diagnostic indicators and hover details with inline issues h
   await expect(page.getByRole('tooltip')).toContainText('ASCII hyphen');
 });
 
-for (const mode of ['classic', 'split-horizontal', 'split-vertical']) {
+for (const mode of ['classic', 'tiling']) {
   test(`${mode} keeps error categorization native without changing the saved editor preference`, async ({ page, babel }, testInfo) => {
     await ready(page);
     const options = await babel.options('helper');
@@ -83,7 +83,7 @@ for (const mode of ['classic', 'split-horizontal', 'split-vertical']) {
       await babel.reset('readonly', { project: { category: 'error-categorization', name: 'renamed-project', projectName: 'renamed-project' } });
       await ready(page);
       await expect(page.locator('section[data-annotation-id="row-1"]')).toContainText(ORIGINAL);
-      await expect(page.locator('[data-babel-classic-row], [data-babel-split-pane]')).toHaveCount(0);
+      await expect(page.locator('[data-babel-classic-row], [data-babel-tiling-pane]')).toHaveCount(0);
       expect(await page.evaluate(() => window.__babelHelperEditorMode)).toBe(mode);
       await testInfo.attach(`${mode}-native-only`, { body: await page.screenshot(), contentType: 'image/png' });
     });
@@ -92,7 +92,7 @@ for (const mode of ['classic', 'split-horizontal', 'split-vertical']) {
       await babel.reset('readonly');
       await expect(page.locator(CLASSIC_ROW).locator('textarea')).toHaveValue(ORIGINAL);
       await expect(page.locator(CLASSIC_ROW).locator('textarea')).not.toBeEditable();
-      await expect(page.locator('[data-babel-split-pane]')).toHaveCount(mode === 'classic' ? 0 : 2);
+      await expect(page.locator('[data-babel-tiling-pane]')).toHaveCount(mode === 'classic' ? 0 : 2);
       await expect(options.locator('[data-role="editor-mode"]')).toHaveValue(mode);
       expect(await options.evaluate(async () => (await chrome.storage.local.get('settings')).settings.editorMode)).toBe(mode);
     });

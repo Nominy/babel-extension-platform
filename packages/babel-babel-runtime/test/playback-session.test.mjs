@@ -425,7 +425,7 @@ test('playback lifetime predicate validates live refs and small recording metada
   ];
   const binding = readBabelPlaybackBindings(model.document);
   assert.deepEqual(binding.recordingTracks, [
-    { id: 'recording-a', label: 'Speaker 1' }, { id: 'recording-b', label: 'Speaker 2' }
+    { id: 'recording-a', label: 'Speaker 1', speaker: 1 }, { id: 'recording-b', label: 'Speaker 2', speaker: 2 }
   ]);
   model.resetCounters();
   for (let index = 0; index < 100; index++) assert.equal(binding.isCurrent(), true);

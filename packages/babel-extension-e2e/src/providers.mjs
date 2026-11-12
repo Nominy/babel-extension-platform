@@ -18,6 +18,8 @@ const MAX_OUTPUT_BYTES = 1_048_576;
 const MAX_TOKENS = 4096;
 const KINDS = new Set(['draft', 'broker-transcribe', 'broker-redistribute', 'review', 'review-suggestions', 'e2e-transcribe', 'e2e-draft']);
 export const SHARED_E2E_PROTOCOL = 'babel-shared-e2e-webgpu-v1';
+/** Speaker lanes per task (@nominy/babel-inference-core/contracts MAX_SPEAKER_LANES); fields are audio:1 … audio:N. */
+export const MAX_SPEAKER_LANES = 8;
 const marker = '[E2E placeholder]';
 
 function assert(value, message) {
@@ -32,10 +34,10 @@ function response(body, mode = 'placeholder', status = 200, headers = {}) {
 function summary(rows) {
   return { totalRows: rows.length, rewrittenRows: rows.filter(r => r.status === 'rewritten').length, unchangedRows: rows.filter(r => r.status === 'unchanged').length, failedRows: rows.filter(r => r.status === 'failed').length, anomalyCounts: {} };
 }
-/** Placeholder learned rows of the declared Original lanes (1 or 2), inside the scenario's voiced windows. Each lane's
+/** Placeholder learned rows of the declared Original lanes (1 to MAX_SPEAKER_LANES), inside the scenario's voiced windows. Each lane's
  * rows are anchored by its stable identity (rank of its lane key), never by upload order: capture order varies. */
 function learnedRows(body) {
-  assert(Array.isArray(body.tracks) && body.tracks.length >= 1 && body.tracks.length <= 2, 'Shared E2E timing requires one or two Original tracks.');
+  assert(Array.isArray(body.tracks) && body.tracks.length >= 1 && body.tracks.length <= MAX_SPEAKER_LANES, `Shared E2E timing requires 1 to ${MAX_SPEAKER_LANES} Original tracks.`);
   const task = identifier(body.taskId), ranks = body.tracks.map(track => String(track.lane)).sort();
   return body.tracks.flatMap(track => {
     const lane = ranks.indexOf(String(track.lane));
@@ -192,7 +194,7 @@ function validateOutput(kind, body) {
   if (kind === 'broker-redistribute') assert(Array.isArray(body.results) && body.results.every(result => result.groupId && (result.ok ? typeof result.review?.acceptDraft === 'boolean' && Array.isArray(result.review.moves) : typeof result.error === 'string')), 'Invalid generated redistribution.');
   if (kind === 'review') assert(Array.isArray(body.llm?.feedback) && body.llm.feedback.every(item => typeof item.category === 'string' && typeof item.note === 'string'), 'Invalid generated review.');
   if (kind === 'review-suggestions') assert(Array.isArray(body.suggestions) && body.suggestions.every(item => ['create_template', 'update_template', 'disable_template'].includes(item.operation) && typeof item.reason === 'string' && Array.isArray(item.sourceCardIds)), 'Invalid generated template suggestions.');
-  if (kind === 'e2e-transcribe') assert(Array.isArray(body.tracks) && body.tracks.length >= 1 && body.tracks.length <= 2 && body.tracks.every(track => track.lane && Array.isArray(track.tokens) && track.tokens.length && track.tokens.every(token => typeof token.id === 'string' && /:\d+$/.test(token.id) && token.text && token.endSeconds > token.startSeconds)), 'Invalid shared E2E timing response.');
+  if (kind === 'e2e-transcribe') assert(Array.isArray(body.tracks) && body.tracks.length >= 1 && body.tracks.length <= MAX_SPEAKER_LANES && body.tracks.every(track => track.lane && Array.isArray(track.tokens) && track.tokens.length && track.tokens.every(token => typeof token.id === 'string' && /:\d+$/.test(token.id) && token.text && token.endSeconds > token.startSeconds)), 'Invalid shared E2E timing response.');
   if (kind === 'e2e-draft') assert(Array.isArray(body.rows) && body.rows.length && body.rows.every(row => row.id && row.lane && typeof row.text === 'string' && row.text.trim() && row.endSeconds > row.startSeconds) && Array.isArray(body.draftText?.rows), 'Invalid shared E2E draft response.');
   return body;
 }
@@ -251,7 +253,7 @@ export async function createProviderGateway(options = {}) {
       assert(ai !== 'local', `Local engine mode serves only the shared E2E passthrough; ${kind} has no local engine and no text-provider fallback is permitted.`);
       const example = placeholder(kind, body);
       const content = [{ type: 'text', text: `Perform the requested Babel ${kind} operation on the input. Return JSON only matching this response shape, using actual inferred content, never the example/test marker. Preserve all supplied identifiers and transcript words unless correcting a draft. Do not invent audio evidence. Response shape: ${JSON.stringify(example)}\nInput: ${JSON.stringify(withoutCredentials(body))}` }];
-      assert(audioTracks.length <= 2, 'E2E inference accepts at most two audio tracks.');
+      assert(audioTracks.length <= MAX_SPEAKER_LANES, `E2E inference accepts at most ${MAX_SPEAKER_LANES} audio tracks.`);
       for (const track of audioTracks) {
         assert(track.blob?.size <= 8 * 1024 * 1024, 'Audio upload exceeds E2E per-track byte limit.');
         content.push({ type: 'input_audio', input_audio: { data: Buffer.from(await track.blob.arrayBuffer()).toString('base64'), format: 'wav' } });

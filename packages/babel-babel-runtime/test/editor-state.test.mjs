@@ -16,8 +16,8 @@ test('reads recording identity without annotations or waveform instances and fol
   const documentRef = { querySelectorAll: () => [{ __reactFiber$test: { return: root } }] };
   assert.deepEqual(readBabelEditorState(documentRef), {
     reviewActionId: 'task-a', tracks: [
-      { id: 'a', label: 'Speaker 1', audioUrl: 'a.wav' },
-      { id: 'b', label: 'Track 2', audioUrl: 'b.wav' }
+      { id: 'a', label: 'Speaker 1', speaker: 1, audioUrl: 'a.wav' },
+      { id: 'b', label: 'Track 2', speaker: null, audioUrl: 'b.wav' }
     ]
   });
   state.current = { child: { memoizedProps: { ...props, reviewActionId: 'task-b', mode: 'annotation' } } };

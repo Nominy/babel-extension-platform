@@ -19,12 +19,16 @@ function halveAmplitude(bytes, track) {
   return output;
 }
 
+/** Speaker lanes per enhancement request: audio:1 … audio:N, N in 1..8. */
+const MAX_TRACKS = 8;
+
 /** Marked heavyweight inference boundary only; real multipart transport and byte verification. */
 export async function enhancementFixtureResponse(payload, audioTracks) {
   if (!payload || typeof payload.taskId !== 'string' || !payload.taskId
     || typeof payload.model?.id !== 'string' || !/^[a-f0-9]{64}$/.test(payload.model?.sha256 ?? '')
-    || !Array.isArray(payload.tracks) || payload.tracks.length !== 2
-    || new Set(payload.tracks.map(track => track.trackId)).size !== 2 || audioTracks.length !== 2) fail('Invalid enhancement fixture request');
+    || !Array.isArray(payload.tracks) || payload.tracks.length < 1 || payload.tracks.length > MAX_TRACKS
+    || new Set(payload.tracks.map(track => track.trackId)).size !== payload.tracks.length
+    || audioTracks.length !== payload.tracks.length) fail('Invalid enhancement fixture request');
   const outputs = [];
   for (const [index, track] of payload.tracks.entries()) {
     if (track.fieldName !== `audio:${index + 1}` || typeof track.trackId !== 'string' || !track.trackId

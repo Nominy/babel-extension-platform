@@ -195,18 +195,18 @@ test('native API audit: timestamp, split, create and >2s merge retain one-step n
   await evidence(page, testInfo, 'native-core-api-audit', { original, split, created, shortened, merged, saved: finalSave.action.annotations });
 });
 
-test('native API audit: Split vertical partial typing, native-vocabulary autocomplete, Undo, Save and controls', async ({ page, babel }, testInfo) => {
+test('native API audit: Tiling partial typing, native-vocabulary autocomplete, Undo, Save and controls', async ({ page, babel }, testInfo) => {
   let healthy = await guard(page);
   await ready(page);
   const options = await babel.options('helper');
-  await options.locator('[data-role="editor-mode"]').selectOption('split-vertical');
+  await options.locator('[data-role="editor-mode"]').selectOption('tiling');
   await expect(options.locator('[data-role="status"]')).toContainText('Layout applies after you reload the page');
   await options.close();
   await healthy();
   await page.reload();
-  await expect(page.locator('[data-babel-split]')).toHaveAttribute('data-babel-split-orientation', 'vertical');
-  await expect(page.locator('[data-babel-split-pane="speaker-1"]')).toBeVisible();
-  await expect(page.locator('[data-babel-split-pane="speaker-2"]')).toBeVisible();
+  await expect(page.locator('[data-babel-tiling]')).toHaveAttribute('data-babel-tiling-visibility', 'all');
+  await expect(page.locator('[data-babel-tiling-pane="speaker-1"]')).toBeVisible();
+  await expect(page.locator('[data-babel-tiling-pane="speaker-2"]')).toBeVisible();
   await audioReady(page);
   await installReader(page);
   const original = await nativeState(page);
@@ -257,12 +257,12 @@ test('native API audit: Split vertical partial typing, native-vocabulary autocom
   const beforeSpeaker = await nativeState(page);
   await classicRow(page, 'row-1').locator('[data-babel-classic-speaker]').dblclick();
   await page.getByRole('option', { name: 'Speaker 2', exact: true }).click();
-  await expect(page.locator('[data-babel-split-pane="speaker-2"]').locator('[data-annotation-id="row-1"]')).toBeVisible();
+  await expect(page.locator('[data-babel-tiling-pane="speaker-2"]').locator('[data-annotation-id="row-1"]')).toBeVisible();
   await expect.poll(() => regionTimes(page, 'row-1')).toMatchObject({ start: 0.5, end: 2.5, trackId: 'speaker-2' });
   expect((await nativeState(page)).undoDepth).toBe(beforeSpeaker.undoDepth + 1);
   await healthy();
   await undo(page).click();
-  await expect(page.locator('[data-babel-split-pane="speaker-1"]').locator('[data-annotation-id="row-1"]')).toBeVisible();
+  await expect(page.locator('[data-babel-tiling-pane="speaker-1"]').locator('[data-annotation-id="row-1"]')).toBeVisible();
   await expect.poll(() => nativeState(page)).toMatchObject({ annotations: beforeSpeaker.annotations, undoDepth: beforeSpeaker.undoDepth });
   await expectRegions(page, beforeSpeaker.annotations);
   await healthy();
@@ -286,5 +286,5 @@ test('native API audit: Split vertical partial typing, native-vocabulary autocom
   expect(finalSave.action.annotations.filter(annotation => annotation.processedRecordingId === 'speaker-2'))
     .toEqual(original.annotations.filter(annotation => annotation.processedRecordingId === 'speaker-2'));
   await healthy();
-  await evidence(page, testInfo, 'native-split-vertical-api-audit', { vocabulary, original, saved: finalSave.action.annotations });
+  await evidence(page, testInfo, 'native-tiling-api-audit', { vocabulary, original, saved: finalSave.action.annotations });
 });

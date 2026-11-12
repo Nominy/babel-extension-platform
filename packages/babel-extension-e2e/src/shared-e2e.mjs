@@ -1,5 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { SHARED_E2E_PROTOCOL } from './providers.mjs';
+import { MAX_SPEAKER_LANES, SHARED_E2E_PROTOCOL } from './providers.mjs';
+
+/** Lanes the learned segmentation head times as a pair; more need the request's multiPeer rule. */
+const PAIR_LANES = 2;
 import { parseWav } from './scenarios.mjs';
 
 /**
@@ -93,9 +96,9 @@ export function createSharedE2E({ model, ai, HttpError, getState, getGeneration,
   }
   function trackSpecs(value) {
     const tracks = Array.isArray(value) ? value : [];
-    if (tracks.length < 1 || tracks.length > 2 || tracks.some(track => !record(track) ||
+    if (tracks.length < 1 || tracks.length > MAX_SPEAKER_LANES || tracks.some(track => !record(track) ||
         Object.keys(track).some(key => !['lane', 'fieldName'].includes(key)) || typeof track.lane !== 'string' || !track.lane.trim() ||
-        !['audio:1', 'audio:2'].includes(track.fieldName)) ||
+        typeof track.fieldName !== 'string' || !/^audio:[1-8]$/.test(track.fieldName)) ||
         new Set(tracks.map(track => track.lane)).size !== tracks.length || new Set(tracks.map(track => track.fieldName)).size !== tracks.length) {
       throw fail(422, 'shared E2E requires distinct original lanes and audio fields');
     }
@@ -107,6 +110,10 @@ export function createSharedE2E({ model, ai, HttpError, getState, getGeneration,
     const body = parsed.body;
     if (Object.keys(body).some(key => !keys.includes(key))) throw fail(422, 'invalid shared E2E upload');
     const tracks = trackSpecs(body.tracks);
+    // 3+ lanes need Gold's explicit peer rule (multiPeer); one or two lanes never carry one (coordinator e2e_swarm).
+    if (tracks.length > PAIR_LANES && !['silent', 'loudest'].includes(body.multiPeer)) {
+      throw fail(422, `This task has ${tracks.length} speakers. Gold’s timestamp model works with at most ${PAIR_LANES} speakers per task while “3+ speaker drafts” is off in Gold settings.`);
+    }
     const fields = parsed.audioTracks.map(audio => audio.fieldName);
     if (fields.length !== tracks.length || tracks.some(track => !fields.includes(track.fieldName))) {
       throw fail(422, 'exactly the declared Original audio fields are required');
@@ -120,10 +127,12 @@ export function createSharedE2E({ model, ai, HttpError, getState, getGeneration,
       if (format.encoding !== 1 || !format.sampleRate || !data.length) throw fail(422, 'audio tracks must be uncompressed WAV with positive duration');
       uploaded.push({ ...track, sourceSha256: sha256(bytes), bytes: bytes.length, pcmSha256: sha256(data) });
     }
-    return { body: { ...body, taskId: taskId(body.taskId) }, tracks: uploaded };
+    const { multiPeer, ...rest } = body;
+    return { body: { ...rest, taskId: taskId(body.taskId), ...(tracks.length > PAIR_LANES ? { multiPeer } : {}) }, tracks: uploaded };
   }
   const swarmInput = tracks => tracks.map(({ lane, fieldName, sourceSha256, bytes }) => ({ lane, fieldName, sourceSha256, bytes }));
-  const inputIdentity = (task, tracks, release) => sha256(JSON.stringify({ taskId: task, tracks: swarmInput(tracks), release: release.release }));
+  const inputIdentity = (task, tracks, release, multiPeer) => sha256(JSON.stringify({ taskId: task, tracks: swarmInput(tracks),
+    release: release.release, ...(multiPeer ? { multiPeer } : {}) }));
   const stale = expected => { if (getGeneration() !== expected) throw fail(409, 'Stale shared E2E task: scenario was reset'); };
   /** A job's queue record, visible to its owner only (coordinator `state.status`). */
   function admitJob(id, digest, operation, task) {
@@ -143,8 +152,8 @@ export function createSharedE2E({ model, ai, HttpError, getState, getGeneration,
 
   async function transcribe(req, parsed, control) {
     const release = admitted(req), { token, digest } = owner(req), id = requestId(req);
-    const { body, tracks } = await originals(req, parsed, ['taskId', 'tracks']);
-    const key = `${body.taskId}\0${digest}`, identity = inputIdentity(body.taskId, tracks, release);
+    const { body, tracks } = await originals(req, parsed, ['taskId', 'tracks', 'multiPeer']);
+    const key = `${body.taskId}\0${digest}`, identity = inputIdentity(body.taskId, tracks, release, body.multiPeer);
     const withOwner = result => ({ ...result, accessToken: token });
     const cached = timings.get(key);
     if (cached?.identity === identity) return withOwner(cached.result);
@@ -187,7 +196,7 @@ export function createSharedE2E({ model, ai, HttpError, getState, getGeneration,
         });
         const result = { taskId: body.taskId, tracks: timed,
           summary: { taskId: body.taskId, trackCount: timed.length, tokenCount: timed.reduce((count, track) => count + track.tokens.length, 0), provider: output.provider ?? ai },
-          models: { ...provenance(release, false), swarmInput: swarmInput(tracks) } };
+          models: { ...provenance(release, false), swarmInput: swarmInput(tracks), ...(body.multiPeer ? { swarmMultiPeer: body.multiPeer } : {}) } };
         timings.set(key, { identity, release: release.release, tracks, result });
         Object.assign(job, { status: 'completed', position: 0, queuedCount: 0 });
         event('shared-e2e-timing', { taskId: body.taskId, requestId: id, release: release.release });
@@ -229,7 +238,7 @@ export function createSharedE2E({ model, ai, HttpError, getState, getGeneration,
     if (release.release !== model.release) {
       throw fail(426, `Remote drafting uses only the LLM text model of release ${model.release}. Update Gold Drafting to draft remotely.`, 'llm-drafting-required');
     }
-    const keys = ['taskId', 'text', 'tracks', 'options'];
+    const keys = ['taskId', 'text', 'tracks', 'options', 'multiPeer'];
     let body, uploaded = null;
     if (isMultipart(req)) ({ body, tracks: uploaded } = await originals(req, parsed, keys));
     else {
@@ -262,7 +271,7 @@ export function createSharedE2E({ model, ai, HttpError, getState, getGeneration,
         JSON.stringify(timing.tracks.map(({ lane, fieldName }) => [lane, fieldName]))) {
       throw fail(409, 'Original audio lanes differ from this task\'s timing');
     }
-    const key = `${body.taskId}\0${digest}`, identity = inputIdentity(body.taskId, timing.tracks, release);
+    const key = `${body.taskId}\0${digest}`, identity = inputIdentity(body.taskId, timing.tracks, release, timing.result.models.swarmMultiPeer);
     const cachedText = uploaded ? null : draftTexts.get(key);
     const draftText = cachedText?.identity === identity ? cachedText.draftText : null;
     if (!uploaded && !draftText) throw fail(428, 'Send this task\'s Original audio to generate its LLM row text.', 'original-audio-required');

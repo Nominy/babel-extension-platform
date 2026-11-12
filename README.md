@@ -17,13 +17,15 @@ Packages are ESM source; there is no separate compile step. Consumers install th
 
 `@nominy/babel-babel-runtime` exports native audio state/capture protocol **v2**. State is published through `data-babel-audio-enhancement` and `babel-audio-enhancement-state`, scoped by review action. `strength` is the committed integer Enhanced percentage0..100; `desiredStrength` is the requested commit, not a held UI preview. Strength0 retains exact Original bytes and an empty `variantKey`; strength100 retains full Enhanced bytes and its model/source hash; intermediate strengths use SHA256 of `['zip-linear-pcm16-v1', fullPairVariantKey, strength]`. Nonzero recognition/draft identities remain separate; Original identity is unchanged. Obsolete mode/desiredMode/selectMode APIs are removed.
 
-Helper's MAIN-world `page.audio-enhancement` service exposes `selectStrength`, owns both native players and retained endpoint bytes, and commits linear PCM blends after sequential paired loads. Active capture is unavailable during mix preparation, pending desired selection, paired switching, or native-buffer mismatch; settled rollback errors expose only the previous committed pair. `selection: 'original'` always returns retained Originals, even during a pending mix. Gold owns the packaged model and caches only the full enhanced pair; no mixed-history cache or inference rerun is added.
+Enhancement covers every native speaker lane of a task: 1 to 8 tracks, each bound by its native track id (never position or label) and carried as `audio:1` … `audio:N` in lane order on multipart wires. A task with no lanes or more than 8 fails explicitly; lanes are never truncated. The full Enhanced identity hashes the model and the sorted `[trackId, sourceSha256]` list, so two-lane identities and Gold's two-lane cache entries are unchanged.
 
-Optional `pairedVariantKey` binds the full Enhanced model/source identity to a bridge-verified same-clock pair at every strength. Both source hashes, sample rates, frame counts, WAV headers and byte digests must validate before it is published; reset removes it. Playback timing may use pins from another strength of that exact pair, but strict ASR/timing lookup and active capture remain committed-strength-specific. Playback projection does not publish fake recognition results.
+Helper's MAIN-world `page.audio-enhancement` service exposes `selectStrength`, owns every lane's native player and retained endpoint bytes, and commits linear PCM blends after sequential per-lane loads. Active capture is unavailable during mix preparation, pending desired selection, lane switching, or native-buffer mismatch; settled rollback errors expose only the previous committed lane set. `selection: 'original'` always returns retained Originals, even during a pending mix. Gold owns the packaged model and caches only the full enhanced lane set; no mixed-history cache or inference rerun is added.
 
-Optional `AudioEnhancementState.progress` carries validated queue/cache-lookup/cache-hit/model/inference/encoding/transfer stages, a nonempty track identity, and exact completed/total window counts. Cache stages require zero inference counts. Progress is not a source revision: timing and waveform caches remain keyed by the selected audio variant. Completion counts certify inference work, not native-player commit. Optional result `cacheStatus`/`cacheMessage` distinguish a validated hit, stored pair, or readable storage warning without changing source identity.
+Optional `pairedVariantKey` binds the full Enhanced model/source identity to the bridge-verified Originals with identical sample clocks at every strength. Every lane's source hash, sample rate, frame count, WAV header and byte digest must validate before it is published; reset removes it. Playback timing may use pins from another strength of that exact Enhanced identity, but strict ASR/timing lookup and active capture remain committed-strength-specific. Playback projection does not publish fake recognition results.
 
-Enhancement no longer depends on Review Grader or its version/identity; the obsolete access protocol and provider are removed. New native pairs start at 90% Enhanced / 10% Original. Helper confirms each user transition to 100% before publishing a selection, preserving the current audio until approval. Shared `confirmDialog` accepts an optional abort signal so navigation, superseding choices and teardown remove stale dialogs; modal keyboard events are isolated from page hotkeys.
+Optional `AudioEnhancementState.progress` carries validated queue/cache-lookup/cache-hit/model/inference/encoding/transfer stages, a nonempty track identity, and exact completed/total window counts. Cache stages require zero inference counts. Progress is not a source revision: timing and waveform caches remain keyed by the selected audio variant. Completion counts certify inference work, not native-player commit. Optional result `cacheStatus`/`cacheMessage` distinguish a validated hit, stored entry, or readable storage warning without changing source identity.
+
+Enhancement no longer depends on Review Grader or its version/identity; the obsolete access protocol and provider are removed. New native enhancements start at 90% Enhanced / 10% Original. Helper confirms each user transition to 100% before publishing a selection, preserving the current audio until approval. Shared `confirmDialog` accepts an optional abort signal so navigation, superseding choices and teardown remove stale dialogs; modal keyboard events are isolated from page hotkeys.
 
 
 ## Native playback and session reads
@@ -159,6 +161,13 @@ are marked `e2eFixture`. Scenario `remoteGpu` (reset overrides or live
 `drafting` (no LLM capacity: 503 `no-llm-drafting-capacity`) and `release`
 (another, timing-only release). Route controls (`delayMs`, `error`,
 `holdResponse`, `queuedMs`/`runningMs`) apply per path.
+
+Scenarios default to two native speaker tracks. Reset override `{ speakerCount: N }`
+(N = 1…8, e.g. `babel.reset('baseline', { speakerCount: 3 })`) loads tracks
+`speaker-1`…`speaker-N` with tone/silence media at `/audio/speaker-N.wav`;
+speakers beyond 2 get one turn at 10.5–11.5 s. Other counts fail the reset.
+`audio.laneCount` independently limits how many of those tracks serve audio
+(default: all), for partial-audio cases.
 
 Normal runs use pinned recreation data, not a local capture checkout. After intentionally updating the recovered source, run `npm run snapshot:refresh --workspace @nominy/babel-extension-e2e`, then `npm run e2e:install:recreation`.
 

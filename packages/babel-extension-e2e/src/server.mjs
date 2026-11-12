@@ -483,8 +483,8 @@ export async function startScenarioServer(options = {}) {
       if (expectedGeneration !== generation) throw new HttpError(409, 'Stale enhancement task');
       enhancementOwners.set(requestId, createHash('sha256').update(authorization).digest('hex'));
       state.queue[requestId] = { requestId, status: 'completed', progress: {
-        phase: 'encoding', trackId: body.tracks[1].trackId, trackIndex: 1,
-        trackCount: 2, completedChunks: 1, totalChunks: 1,
+        phase: 'encoding', trackId: body.tracks.at(-1).trackId, trackIndex: body.tracks.length - 1,
+        trackCount: body.tracks.length, completedChunks: 1, totalChunks: 1,
       } };
       res.writeHead(200, { 'Content-Type': output.contentType, 'Content-Length': output.bytes.length,
         'X-Babel-E2E-Inference': 'placeholder' });
@@ -508,7 +508,7 @@ export async function startScenarioServer(options = {}) {
       res.end(method === 'HEAD' ? undefined : bytes);
       return { syntheticStyleGuideMedia: true, bytes: bytes.length };
     }
-    const audioMatch = /^\/(?:audio|babel-fixture)\/speaker[-_]([12])\.wav$/.exec(path);
+    const audioMatch = /^\/(?:audio|babel-fixture)\/speaker[-_]([1-8])\.wav$/.exec(path);
     if ((audioMatch || browserModels !== 'real' && path === `${BROWSER_MODEL_BASE_PATH}/sample-russian-15s.wav`) && ['GET', 'HEAD'].includes(method)) {
       const speaker = Number(audioMatch?.[1] ?? 1);
       if (speaker > state.audio.laneCount) throw new HttpError(404, 'Audio lane absent in this scenario');

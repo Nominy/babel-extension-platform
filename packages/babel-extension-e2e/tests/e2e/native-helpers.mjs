@@ -252,9 +252,9 @@ export async function audio(page) {
   return page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks);
 }
 
-export async function audioReady(page) {
+export async function audioReady(page, speakerCount = 2) {
   await expect.poll(async () => (await audio(page)).map(track => ({ id: track.id, duration: Math.round(track.duration) })))
-    .toEqual([{ id: 'speaker-1', duration: 12 }, { id: 'speaker-2', duration: 12 }]);
+    .toEqual(Array.from({ length: speakerCount }, (_, index) => ({ id: `speaker-${index + 1}`, duration: 12 })));
 }
 
 export async function listenThrough(page) {

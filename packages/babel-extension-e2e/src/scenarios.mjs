@@ -10,6 +10,9 @@ const IDS = Object.freeze({
 export const FIXED_TIME = '2026-09-05T00:00:00.000Z';
 const EDITOR_PATH = '/transcription/RU-tx-gold-non-bg';
 const SCENARIO_NAMES = Object.freeze(['baseline', 'readonly', 'diff', 'empty', 'long', 'review']);
+/** `overrides.speakerCount` selects 1..MAX_SPEAKERS native speaker tracks (default 2); `overrides.audio.laneCount`
+ * still limits how many of those tracks serve audio (default: all). */
+const MAX_SPEAKERS = 8;
 export const feedbackCategories = Object.freeze([
   ['wordAccuracy', 'Word Accuracy', 'tx-word-accuracy'], ['timestampAccuracy', 'Timestamp Accuracy', 'tx-timestamp-accuracy'],
   ['punctuationFormatting', 'Punctuation & Formatting', 'tx-punctuation-formatting'], ['tagsEmphasis', 'Tags & Emphasis', 'tx-tags-emphasis'],
@@ -34,8 +37,11 @@ function annotation(id, speaker, start, end, content, actionId = IDS.action) {
     speaker, speakerId: `speaker-${speaker}`, trackLabel: `Speaker ${speaker}`, startTimeInSeconds: start, endTimeInSeconds: end,
     intensity: null, metadata: { source: 'synthetic-e2e' }, createdAt: FIXED_TIME, updatedAt: FIXED_TIME };
 }
-function recordings(duration, baseURL) {
-  return [1, 2].map((speaker) => ({ id: `recording-${speaker}`, transcriptionChunkId: IDS.chunk,
+function speakers(speakerCount) {
+  return Array.from({ length: speakerCount }, (_, index) => index + 1);
+}
+function recordings(duration, baseURL, speakerCount) {
+  return speakers(speakerCount).map((speaker) => ({ id: `recording-${speaker}`, transcriptionChunkId: IDS.chunk,
     recordingChunkId: IDS.chunk, processedRecordingId: `speaker-${speaker}`, chunkedProcessedRecordingId: `chunked-speaker-${speaker}`,
     speaker, startTimeInSeconds: 0, endTimeInSeconds: duration, processedRecordingUrl: `${baseURL}/audio/speaker-${speaker}.wav`,
     label: `Speaker ${speaker}` }));
@@ -49,21 +55,30 @@ function makeAction(rows, tracks) {
 
 export function createScenario(name = 'baseline', overrides = {}, baseURL = '') {
   if (!SCENARIO_NAMES.includes(name)) throw new Error(`Unknown E2E scenario '${name}'. Supported: ${SCENARIO_NAMES.join(', ')}`);
+  const speakerCount = overrides.speakerCount ?? 2;
+  if (!Number.isInteger(speakerCount) || speakerCount < 1 || speakerCount > MAX_SPEAKERS) {
+    throw new Error(`E2E scenario speakerCount must be an integer from 1 to ${MAX_SPEAKERS}; got ${JSON.stringify(speakerCount)}`);
+  }
   const duration = name === 'long' ? 120 : 12;
+  // Speakers 1–2 keep the original rows; each further speaker gets one turn at 10.5–11.5 s.
   const rows = [annotation('row-1', 1, .5, 2.5, 'Привет, это тестовая запись.'),
     annotation('row-2', 1, 3.5, 5, 'Сегодня мы проверяем редактор.'),
     annotation('row-3', 2, 5.5, 7.5, 'Да, я слышу тебя хорошо.'),
-    annotation('row-4', 2, 8.5, 10, 'Продолжим проверку вместе.')];
+    annotation('row-4', 2, 8.5, 10, 'Продолжим проверку вместе.'),
+    ...speakers(speakerCount).slice(2).map((speaker) => annotation(`row-${speaker + 2}`, speaker, 10.5, 11.5, `Диктор ${speaker} тоже здесь.`))]
+    .filter((row) => row.speaker <= speakerCount);
   if (name === 'long') {
-    for (let cycle = 1; cycle < 10; cycle++) for (const row of rows.slice(0, 4)) rows.push({ ...structuredClone(row), id: `${row.id}-${cycle}`, startTimeInSeconds: row.startTimeInSeconds + cycle * 12, endTimeInSeconds: row.endTimeInSeconds + cycle * 12 });
+    const base = rows.slice();
+    for (let cycle = 1; cycle < 10; cycle++) for (const row of base) rows.push({ ...structuredClone(row), id: `${row.id}-${cycle}`, startTimeInSeconds: row.startTimeInSeconds + cycle * 12, endTimeInSeconds: row.endTimeInSeconds + cycle * 12 });
   }
-  const action = makeAction(rows, recordings(duration, baseURL));
+  const action = makeAction(rows, recordings(duration, baseURL, speakerCount));
   const referenceAction = structuredClone(action);
   referenceAction.actionId = referenceAction.reviewActionId = IDS.reference;
   referenceAction.actionLevel = 1;
   referenceAction.actionDecision = 'pass';
   referenceAction.annotations = referenceAction.annotations.map((row) => ({ ...row, reviewActionId: IDS.reference }));
   if (name === 'diff' || name === 'review') {
+    if (speakerCount < 2) throw new Error(`E2E scenario '${name}' compares two speakers' rows and needs speakerCount >= 2`);
     action.actionLevel = 2;
     referenceAction.annotations[0].content = 'Привет это пробная запись';
     referenceAction.annotations[0].startTimeInSeconds = .2;
@@ -107,7 +122,9 @@ export function createScenario(name = 'baseline', overrides = {}, baseURL = '') 
     worker: { id: IDS.worker, name: 'Synthetic E2E Worker' },
     permissions: [{ reviewQueueId: IDS.queue, level: 2, tag: 'chunked' }, { reviewQueueId: `${IDS.queue.slice(0, -1)}8`, level: 2, tag: 'stitched' }],
     projectId: IDS.project, queueId: IDS.queue, action, referenceAction, readOnly, showTaskLookupModal: false, noWork: name === 'empty',
-    audio: { laneCount: 2, duration, sampleRate: 16000, transport: 'fetch', voicedWindows: { 'speaker-1': [[.6, 2.4], [3.6, 4.9]], 'speaker-2': [[5.6, 7.4], [8.6, 9.9]] } },
+    audio: { laneCount: speakerCount, duration, sampleRate: 16000, transport: 'fetch', voicedWindows: Object.fromEntries(
+      [['speaker-1', [[.6, 2.4], [3.6, 4.9]]], ['speaker-2', [[5.6, 7.4], [8.6, 9.9]]],
+        ...speakers(speakerCount).slice(2).map((speaker) => [`speaker-${speaker}`, [[10.6, 11.4]]])].slice(0, speakerCount)) },
     page: { path: EDITOR_PATH, search: '', showTaskLookupModal: false },
     form: { id: 'e2e-feedback-form', name: 'Synthetic review feedback', steps: [{ id: 'e2e-feedback-step', order: 0 }] },
     formInputs: structuredClone(formInputs), rubricFlagNames: feedbackCategories.map((c) => c[2]).concat('tx-other-feedback'),
@@ -174,7 +191,7 @@ export function makeWav(speaker, audio) {
     const window = windows.find(([start, end]) => t >= start && t < end);
     if (!window) continue;
     const envelope = Math.min(1, (t - window[0]) / .01, (window[1] - t) / .01);
-    bytes.writeInt16LE(Math.round(Math.sin(2 * Math.PI * (speaker === 1 ? 220 : 330) * t) * 10000 * envelope), 44 + frame * 2);
+    bytes.writeInt16LE(Math.round(Math.sin(2 * Math.PI * 110 * (speaker + 1) * t) * 10000 * envelope), 44 + frame * 2);
   }
   return bytes;
 }
@@ -221,9 +238,9 @@ function accumulateTokenMetrics(metrics, before, after) {
 function segment(row) { return { annotationId: row.id, text: row.content, content: row.content, startTime: row.startTimeInSeconds, endTime: row.endTimeInSeconds, startTimeInSeconds: row.startTimeInSeconds, endTimeInSeconds: row.endTimeInSeconds, wordRange: [0, row.content.trim().split(/\s+/).length] }; }
 export function transcriptionDiff(reference, current) {
   const timestampDetails = [];
-  const speakerDiffs = [1, 2].map((speaker) => {
-    const before = reference.annotations.filter((r) => r.processedRecordingId === `speaker-${speaker}`);
-    const after = current.annotations.filter((r) => r.processedRecordingId === `speaker-${speaker}`);
+  const speakerDiffs = current.transcriptionChunkProcessedRecordings.map(({ speaker, processedRecordingId }) => {
+    const before = reference.annotations.filter((r) => r.processedRecordingId === processedRecordingId);
+    const after = current.annotations.filter((r) => r.processedRecordingId === processedRecordingId);
     const ids = new Set([...before.map((r) => r.id), ...after.map((r) => r.id)]);
     const segmentMappings = [...ids].map((id) => {
       const a = before.find((r) => r.id === id), b = after.find((r) => r.id === id);
@@ -243,7 +260,7 @@ export function transcriptionDiff(reference, current) {
         referenceText, hypothesisText, segmentsA: a ? [segment(a)] : [], segmentsB: b ? [segment(b)] : [], wordDiffs,
         substitutions, insertions: added - substitutions, deletions: removed - substitutions };
     });
-    return { speaker, processedRecordingId: `speaker-${speaker}`, segmentMappings, wordDiffs: wordDiff(before.map((r) => r.content).join(' '), after.map((r) => r.content).join(' ')) };
+    return { speaker, processedRecordingId, segmentMappings, wordDiffs: wordDiff(before.map((r) => r.content).join(' '), after.map((r) => r.content).join(' ')) };
   });
   const mappings = speakerDiffs.flatMap((speaker) => speaker.segmentMappings);
   const totalWords = reference.annotations.reduce((count, row) => count + row.content.trim().split(/\s+/).length, 0);

@@ -184,7 +184,8 @@ export declare function readBabelAnnotationBindings(documentRef?: Document): {
 } | null;
 export interface BabelNativePlaybackBindings {
   reviewActionId: string;
-  recordingTracks: ReadonlyArray<{ id: string; label: string }>;
+  /** `speaker` is Babel's speaker number for the recording, null when it has none. */
+  recordingTracks: ReadonlyArray<{ id: string; label: string; speaker: number | null }>;
   /** Live current-root, task, waveform membership and recording-metadata validation. */
   isCurrent(): boolean;
   waves: Array<{

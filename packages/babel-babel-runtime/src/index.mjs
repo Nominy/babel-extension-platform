@@ -770,11 +770,13 @@ function readRecordingTracks(props) {
   for (let index = 0; index < recordings.length; index++) {
     const recording = recordings[index];
     const id = recording.processedRecordingId;
+    // Babel's lane colour follows the speaker number (null for unnumbered recordings).
+    const speaker = recording.speaker;
     const label = props.mode === 'annotation' ? `Recording ${index + 1}`
-      : recording.speaker !== null ? `Speaker ${recording.speaker}` : `Track ${index + 1}`;
-    if (tracks?.[index]?.id === id && tracks[index].label === label) continue;
+      : speaker !== null ? `Speaker ${speaker}` : `Track ${index + 1}`;
+    if (tracks?.[index]?.id === id && tracks[index].label === label && tracks[index].speaker === speaker) continue;
     if (tracks === previous) tracks = previous ? previous.slice(0, index) : [];
-    tracks[index] = { id, label };
+    tracks[index] = { id, label, speaker };
   }
   if (!tracks) tracks = [];
   if (tracks.length !== recordings.length) tracks = tracks.slice(0, recordings.length);
@@ -808,6 +810,7 @@ export function readBabelPlaybackBindings(documentRef = document) {
     if (tracks.length !== recordingTracks.length) return null;
     for (let index = 0; index < tracks.length; index++) {
       if (tracks[index].id !== recordingTracks[index].id || tracks[index].label !== recordingTracks[index].label ||
+          tracks[index].speaker !== recordingTracks[index].speaker ||
           recordings[index].processedRecordingUrl !== recordingSources[index]) return null;
     }
     return current;

@@ -17,7 +17,7 @@ function focusedTask(segmentId, human, machine, start, humanEnd, machineEnd) {
       routes: { '/audio/speaker-2.wav': { delayMs: 250 } } } };
 }
 
-for (const mode of ['native', 'split-horizontal']) {
+for (const mode of ['native', 'tiling']) {
   test(`${mode} error focus shows only the target and preserves native audio, answers and submission`, async ({ page, babel }, testInfo) => {
     await ready(page);
     if (mode !== 'native') {
@@ -32,7 +32,7 @@ for (const mode of ['native', 'split-horizontal']) {
       await ready(page, 1);
       await expect(page.locator('section[data-annotation-id="row-3"]')).toBeVisible();
       await expect(page.locator('section[data-annotation-id]')).toHaveCount(1);
-      await expect(page.locator('[data-babel-classic-row], [data-babel-split-pane]')).toHaveCount(0);
+      await expect(page.locator('[data-babel-classic-row], [data-babel-tiling-pane]')).toHaveCount(0);
       await expect(page.locator('[data-babel-error-track="focused"]')).toHaveAttribute('data-babel-error-track-id', 'speaker-2');
       await expect(page.getByRole('heading', { name: 'Speaker 1', exact: true })).toBeHidden();
       await expect(page.getByRole('heading', { name: 'Speaker 2', exact: true })).toBeVisible();

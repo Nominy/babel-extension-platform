@@ -36,6 +36,7 @@ function rawRequest(baseURL, target, body, origin) {
 test('current diff metrics count actual tag and punctuation edits without counting tag interiors', () => {
   const action = (id, content) => ({
     actionId: id, actionLevel: 1,
+    transcriptionChunkProcessedRecordings: [{ speaker: 1, processedRecordingId: 'speaker-1' }],
     annotations: [{ id: 'row', processedRecordingId: 'speaker-1', content, startTimeInSeconds: 0, endTimeInSeconds: 2 }]
   });
   const reference = action('reference', 'Привет, [смех?!] мир.');
@@ -185,10 +186,10 @@ test('enhancement fixture verifies Original bytes, returns same-clock PCM and pr
     tracks: sources.map((bytes, index) => ({ trackId: `speaker-${index + 1}`, speakerKey: `speaker-${index + 1}`,
       trackLabel: `Speaker ${index + 1}`, fieldName: `audio:${index + 1}`, sourceSha256: hash(bytes),
       sampleRate: audio.sampleRate, frameCount: audio.sampleRate })) };
-  const requestBody = (data = payload) => {
+  const requestBody = (data = payload, lanes = sources) => {
     const form = new FormData();
     form.append('payload', JSON.stringify(data));
-    sources.forEach((bytes, index) => form.append(`audio:${index + 1}`, new Blob([bytes], { type: 'audio/wav' }), `${index + 1}.wav`));
+    lanes.forEach((bytes, index) => form.append(`audio:${index + 1}`, new Blob([bytes], { type: 'audio/wav' }), `${index + 1}.wav`));
     return form;
   };
   const owner = `Bearer ${'a'.repeat(43)}`;
@@ -214,6 +215,24 @@ test('enhancement fixture verifies Original bytes, returns same-clock PCM and pr
   assert.equal((await fetch(`${server.url}/v1/queue/enhance`)).status, 403);
   const status = await fetch(`${server.url}/v1/queue/enhance`, { headers: { Authorization: owner } });
   assert.equal((await status.json()).status, 'completed');
+  // Every speaker lane, not a pair: audio:1 … audio:N in lane order, and the queue reports the last lane.
+  const lanePayload = lanes => ({ ...payload, tracks: lanes.map((bytes, index) => ({ ...payload.tracks[0],
+    trackId: `speaker-${index + 1}`, speakerKey: `speaker-${index + 1}`, trackLabel: `Speaker ${index + 1}`,
+    fieldName: `audio:${index + 1}`, sourceSha256: hash(bytes) })) });
+  const three = [1, 2, 3].map(speaker => makeWav(speaker, audio));
+  const threeResponse = await fetch(endpoint, { method: 'POST', headers: { Authorization: owner, 'X-Babel-Request-Id': 'enhance-three' },
+    body: requestBody(lanePayload(three), three) });
+  assert.equal(threeResponse.status, 200);
+  const threeForm = await threeResponse.formData();
+  assert.deepEqual([...threeForm.keys()], ['result', 'audio:1', 'audio:2', 'audio:3']);
+  assert.deepEqual(JSON.parse(threeForm.get('result')).tracks.map(track => track.trackId), ['speaker-1', 'speaker-2', 'speaker-3']);
+  const threeStatus = await (await fetch(`${server.url}/v1/queue/enhance-three`, { headers: { Authorization: owner } })).json();
+  assert.deepEqual([threeStatus.progress.trackId, threeStatus.progress.trackIndex, threeStatus.progress.trackCount], ['speaker-3', 2, 3]);
+  // A missing lane or more than eight lanes are refused, never truncated.
+  const nine = Array.from({ length: 9 }, (_, index) => makeWav(index + 1, audio));
+  for (const [requestId, body] of [['missing-lane', requestBody(lanePayload(three), three.slice(0, 2))], ['nine-lanes', requestBody(lanePayload(nine), nine)]]) {
+    assert.equal((await fetch(endpoint, { method: 'POST', headers: { Authorization: owner, 'X-Babel-Request-Id': requestId }, body })).status, 400);
+  }
   const corrupt = structuredClone(payload);
   corrupt.tracks[0].sourceSha256 = '0'.repeat(64);
   assert.equal((await fetch(endpoint, { method: 'POST', headers: { Authorization: owner, 'X-Babel-Request-Id': 'corrupt' }, body: requestBody(corrupt) })).status, 400);
@@ -374,4 +393,26 @@ test('shared E2E holds release only the selected inference response', async (t) 
   }
   assert.equal((await rawRequest(server.url, '/__e2e__/control', { release: { 'timing-hold': true } })).status, 200);
   assert.equal((await pending).status, 200);
+});
+
+test('shared E2E placeholder times 3+ speaker lanes only with a multiPeer rule, keyed by it', async (t) => {
+  const { call, headers, form, wavs } = await sharedE2EServer(t);
+  const three = [...wavs, makeWav(3, { duration: 12, sampleRate: 16000, voicedWindows: { 'speaker-3': [[10.1, 11.5]] } })];
+  const tracks = [1, 2, 3].map(speaker => ({ lane: `speaker-${speaker}`, fieldName: `audio:${speaker}` }));
+  const upload = (requestId, extra = {}, taskId = 'task-3') => call('/v1/e2e/transcribe', { method: 'POST',
+    body: form({ taskId, tracks, ...extra }, three), headers: { 'X-Babel-Request-Id': requestId, ...headers() } });
+  for (const [requestId, extra] of [['bare', {}], ['unknown', { multiPeer: 'nearest' }]]) {
+    const refused = await upload(requestId, extra);
+    assert.equal(refused.status, 422);
+    assert.match(JSON.stringify(refused.body), /This task has 3 speakers/);
+  }
+  const timed = await upload('loudest', { multiPeer: 'loudest' });
+  assert.equal(timed.status, 200);
+  assert.deepEqual(timed.body.tracks.map(track => track.lane), ['speaker-1', 'speaker-2', 'speaker-3']);
+  assert.equal(timed.body.models.swarmMultiPeer, 'loudest');
+  // The rule is part of the timing input: the same audio under another rule is not answered from that cached timing.
+  assert.equal((await upload('silent-same-task', { multiPeer: 'silent' })).status, 409);
+  const silent = await upload('silent', { multiPeer: 'silent' }, 'task-3-silent');
+  assert.equal(silent.status, 200);
+  assert.equal(silent.body.models.swarmMultiPeer, 'silent');
 });
