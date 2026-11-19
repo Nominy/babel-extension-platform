@@ -95,7 +95,8 @@ test('Oct15 editing ownership and local Slate history stay native while global h
   const binding = readBabelTranscriptBindings(fixture.document);
   assert.equal(binding.transcript, transcript);
   assert.equal(binding.transcript.editingId, 'turn');
-  assert.equal(binding.readOnly, true, 'native local-only edits cannot authorize helper persistence');
+  assert.equal(binding.readOnly, false, 'Babel’s local-only edits are editable; nothing on such a page is saved');
+  assert.equal(binding.localEdits, true);
   assert.equal(binding.history, live, 'global Undo must not resolve the row-local Slate cache');
   assert.equal(binding.pendingTextById.turn, 'Pending [laugh]');
   assert.equal(slate.history, local, 'reading pending text must never reset native local Undo');

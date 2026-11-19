@@ -70,7 +70,7 @@ test('warm session and playback reads avoid transcript traversal and text materi
     get() { assert.fail('Warm playback reads must not traverse the unrelated transcript subtree'); }
   });
   for (let index = 0; index < 100; index++) {
-    assert.deepEqual(readBabelSessionState(model.document), { reviewActionId: 'task-a', readOnly: false });
+    assert.deepEqual(readBabelSessionState(model.document), { reviewActionId: 'task-a', readOnly: false, localEdits: false });
     const playback = readBabelPlaybackBindings(model.document);
     assert.equal(playback.waves, initial.waves, 'unchanged refs do not allocate a new wave array');
     model.registry.a.wavesurfer.time = index;
@@ -92,7 +92,11 @@ test('successful connected root seeds avoid DOM rediscovery while every reader f
   assert.equal(model.counters.selectors.length, 0, 'warm readers never scan the transcript DOM for root seeds');
   model.editor.props.reviewActionId = 'same-pointer-task';
   model.transcript.props.readOnly = true;
-  assert.deepEqual(readBabelSessionState(model.document), { reviewActionId: 'same-pointer-task', readOnly: true });
+  assert.deepEqual(readBabelSessionState(model.document), { reviewActionId: 'same-pointer-task', readOnly: true, localEdits: false });
+  model.transcript.props.localEdits = true;
+  assert.deepEqual(readBabelSessionState(model.document), { reviewActionId: 'same-pointer-task', readOnly: false, localEdits: true },
+    'Babel’s review page ("edits are not saved") edits its local copy');
+  model.transcript.props.localEdits = false;
   const transcript = model.fiber({ ...model.transcript.props, readOnly: false });
   const panel = model.fiber({ ...model.panel.props, annotations: [{ id: 'turn', startTimeInSeconds: 9 }] }, transcript);
   const editor = model.fiber({ ...model.editor.props, reviewActionId: 'alternate-task' }, panel);
@@ -101,7 +105,7 @@ test('successful connected root seeds avoid DOM rediscovery while every reader f
   root.stateNode = model.host;
   editor.alternate = model.editor;
   model.host.current = root;
-  assert.deepEqual(readBabelSessionState(model.document), { reviewActionId: 'alternate-task', readOnly: false });
+  assert.deepEqual(readBabelSessionState(model.document), { reviewActionId: 'alternate-task', readOnly: false, localEdits: false });
   assert.equal(readBabelTurnIdentity('turn', model.document).startSeconds, 9);
   assert.equal(model.counters.selectors.length, 0, 'a committed alternate does not require DOM rediscovery');
 });
@@ -155,7 +159,7 @@ test('committed alternates, relocated descendants and same-task remounts invalid
   root.alternate = model.root;
   editor.alternate = model.editor;
   model.host.current = root;
-  assert.deepEqual(readBabelSessionState(model.document), { reviewActionId: 'task-b', readOnly: true });
+  assert.deepEqual(readBabelSessionState(model.document), { reviewActionId: 'task-b', readOnly: true, localEdits: false });
   transcript.props = { ...transcript.props, readOnly: false };
   assert.equal(readBabelSessionState(model.document).readOnly, false);
   const replacement = model.fiber({ ...panel.props, readOnly: true }, transcript);

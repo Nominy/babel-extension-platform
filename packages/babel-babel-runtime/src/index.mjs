@@ -161,9 +161,14 @@ function isSpeedSelectProps(props) {
     typeof props.onValueChange === 'function';
 }
 
-/** The workbench, transcript panel and transcript each own a readonly flag. */
+/**
+ * The workbench, transcript panel and transcript each own a readonly flag. Babel's review pages set
+ * them together with the transcript's `localEdits` ("Read-only: edits are not saved"): turns,
+ * segments and Undo there change a local copy that is never saved. As in Babel's own turn rule
+ * (`readOnly && !localEdits`), such a page is editable.
+ */
 function nativeReadOnly(editorProps, panel, transcript) {
-  return Boolean(editorProps.readOnly || panel.readOnly || transcript.readOnly);
+  return Boolean(editorProps.readOnly || panel.readOnly || transcript.readOnly) && transcript.localEdits !== true;
 }
 
 const nativeRootSeeds = new WeakMap();
@@ -532,7 +537,7 @@ function isNativeDraft(text, content) {
  */
 export function readBabelSessionState(documentRef = document) {
   const surfaces = readNativeSurfaces(findBabelEditorFiber(documentRef));
-  return surfaces && { reviewActionId: surfaces.reviewActionId, readOnly: surfaces.readOnly };
+  return surfaces && { reviewActionId: surfaces.reviewActionId, readOnly: surfaces.readOnly, localEdits: surfaces.localEdits };
 }
 
 /** The committed transcript panel and transcript under one workbench, with the shared readonly rule. */
@@ -542,7 +547,7 @@ function readNativeSurfaces(editor) {
   if (!panelFiber || !transcript) return null;
   const panel = panelFiber.memoizedProps;
   return { panelFiber, panel, transcript, reviewActionId: editor.memoizedProps.reviewActionId,
-    readOnly: nativeReadOnly(editor.memoizedProps, panel, transcript) };
+    readOnly: nativeReadOnly(editor.memoizedProps, panel, transcript), localEdits: transcript.localEdits === true };
 }
 
 /** Current committed annotation array without Slate, history, or controller discovery. */
@@ -716,6 +721,7 @@ export function readBabelTranscriptBindings(documentRef = document) {
   return {
     reviewActionId: surfaces.reviewActionId,
     readOnly: surfaces.readOnly,
+    localEdits: surfaces.localEdits,
     annotations: panel.annotations,
     pendingTextById: pendingNativeText(editor, panel.annotations, documentRef),
     tracks: panel.tracks,

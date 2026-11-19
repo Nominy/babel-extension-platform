@@ -38,11 +38,14 @@ export interface BabelNativeAnnotation {
 }
 export interface BabelNativeSessionState {
   reviewActionId: string;
+  /** Babel blocks editing. A review page with `localEdits` is not read-only. */
   readOnly: boolean;
+  /** Babel's "Read-only: edits are not saved" review page: edits change a local copy only. */
+  localEdits: boolean;
 }
 /** MAIN world only; live permissions without reading transcript text or history. */
 export declare function readBabelSessionState(documentRef?: Document): BabelNativeSessionState | null;
-export interface BabelNativeTurnIdentity extends BabelNativeSessionState {
+export interface BabelNativeTurnIdentity extends Pick<BabelNativeSessionState, 'reviewActionId' | 'readOnly'> {
   annotationId: string;
   processedRecordingId: string | null;
   trackLabel: string;
@@ -55,7 +58,7 @@ export interface BabelNativeTurnIdentity extends BabelNativeSessionState {
 /** MAIN world only; current annotation metadata without Slate text or selection. */
 export declare function readBabelTurnIdentity(annotationId: string, documentRef?: Document): BabelNativeTurnIdentity | null;
 /** Presentation-only data; never authorizes native edits or input ownership. */
-export interface BabelRowIdentityIndexState extends BabelNativeSessionState {
+export interface BabelRowIdentityIndexState extends Pick<BabelNativeSessionState, 'reviewActionId' | 'readOnly'> {
   revision: number;
   identities: Omit<BabelNativeTurnIdentity, 'readOnly' | 'isActive' | 'isEditing'>[];
   activeIds: string[];
@@ -96,6 +99,7 @@ export declare function flushBabelClassicInputs(documentRef?: Document): boolean
 export interface BabelNativeTranscriptBindings {
   reviewActionId: string;
   readOnly: boolean;
+  localEdits: boolean;
   annotations: readonly BabelNativeAnnotation[];
   /** Live native Slate or captured Classic input text pending its owned debounce. */
   pendingTextById: Readonly<Record<string, string>>;

@@ -28,7 +28,7 @@ test('same-pointer native commits publish current task and permissions after syn
   m.host.current = m.root;
   assert.deepEqual(states, []);
   await Promise.resolve();
-  assert.deepEqual(states, [{ reviewActionId: 'b', readOnly: true }]);
+  assert.deepEqual(states, [{ reviewActionId: 'b', readOnly: true, localEdits: false }]);
   m.transcript.memoizedProps.readOnly = false;
   m.host.current = m.root;
   await Promise.resolve();
