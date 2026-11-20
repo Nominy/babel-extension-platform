@@ -93,7 +93,7 @@ export async function requestProcedure<T = unknown>(
 }
 
 // Captured editor calls and their query utilities, not canned procedure responses.
-// Current native 95009 resolves document queries and QA mutation hooks before their handlers run.
+// Current native 88307 resolves document queries and QA mutation hooks before their handlers run.
 // Their descriptors are explicit; invoking an unimplemented scenario procedure
 // still fails through the server's strict dispatcher, never a synthetic success.
 const procedures = [
@@ -147,6 +147,7 @@ const procedures = [
   "transcriptions.transitionToAssessment",
   "tts.getTagNamesByType",
   "worker.getProjectById",
+  "worker.getProjectMemberships",
   "worker.getProjects",
   "worker.getProjectsWithAvailability",
 ];

@@ -164,7 +164,6 @@ test('baseline loads the recovered two-speaker transcript and real local wavefor
   await expect.poll(() => readText(text(page, 0))).toBe(ORIGINAL);
   await expect.poll(() => readText(text(page, 3))).toBe('Продолжим проверку вместе.');
   await expect(page.getByRole('button', { name: 'Hide track', exact: true })).toHaveCount(2);
-  await expect(speaker(page, 0).locator('option')).toHaveText(['Speaker 1', 'Speaker 2']);
   await audioReady(page);
   await expect(waveformRegion(page, 'row-1')).toBeVisible();
   await expect.poll(() => regionTimes(page, 'row-1')).toMatchObject({ start: 0.5, end: 2.5, trackId: 'speaker-1' });
@@ -172,6 +171,11 @@ test('baseline loads the recovered two-speaker transcript and real local wavefor
   const state = await babel.state();
   expect(state.action.annotations.map(annotation => annotation.content)).toEqual(await readTexts(page));
   expect(calls(state, SAVE)).toHaveLength(0);
+  // The speaker control is Babel's Select: its options exist only while it is open.
+  await speaker(page, 0).click();
+  await expect(page.getByRole('option')).toHaveText(['Speaker 1', 'Speaker 2']);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('option')).toHaveCount(0);
   await page.getByRole('button', { name: 'Hotkeys', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Play/Pause');
   await expect(page.getByRole('dialog')).toContainText('Split segment at click position');
@@ -245,8 +249,9 @@ test('create, change speaker, merge, and delete keep table and waveform in sync 
   const created = createdState.action.annotations.find(annotation => annotation.content === 'Новая реплика.');
   expect(created).toMatchObject({ processedRecordingId: 'speaker-1', startTimeInSeconds: 2.6, endTimeInSeconds: 2.9 });
   await expect.poll(() => regionTimes(page, created.id)).toMatchObject({ start: 2.6, end: 2.9, trackId: 'speaker-1' });
-  await speaker(page, 1).selectOption({ label: 'Speaker 2' });
-  await expect(speaker(page, 1)).toHaveValue('speaker-2');
+  await speaker(page, 1).click();
+  await page.getByRole('option', { name: 'Speaker 2', exact: true }).click();
+  await expect(speaker(page, 1)).toHaveText('Speaker 2');
   await expect.poll(() => regionTimes(page, created.id)).toMatchObject({ trackId: 'speaker-2' });
   await history(page, 'undo');
   await expect.poll(() => regionTimes(page, created.id)).toMatchObject({ trackId: 'speaker-1' });
@@ -399,11 +404,11 @@ test('lint errors block submit until repaired, then confirmation submits the edi
   await editText(page, 0, '');
   // A committed (no longer edited) turn reports its lint result through its native status indicator;
   // the detailed issue boxes render only while a turn is being edited.
-  await expect(row(page, 0).getByRole('img', { name: 'Segment cannot have empty text.', exact: true })).toBeVisible();
+  await expect(row(page, 0).getByRole('button', { name: 'Segment cannot have empty text.', exact: true })).toBeVisible();
   await expect(submit).toBeDisabled();
   expect(calls(await babel.state(), SUBMIT)).toHaveLength(0);
   await editText(page, 0, EDITED);
-  await expect(row(page, 0).getByRole('img', { name: 'No issues', exact: true })).toBeVisible();
+  await expect(row(page, 0).getByRole('button', { name: 'No issues', exact: true })).toBeVisible();
   await expect(submit).toBeEnabled();
   await submit.click();
   const dialog = page.getByRole('dialog', { name: 'Confirm Submission' });

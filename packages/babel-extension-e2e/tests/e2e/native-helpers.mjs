@@ -102,6 +102,8 @@ export async function readRawTexts(page) {
 }
 
 export const speaker = (page, index) => row(page, index).getByLabel('Speaker', { exact: true });
+/** A turn's lint status dot: a button named by its issue lines ("No issues", "Checking…"). */
+export const lintStatus = (page, index) => row(page, index).locator('button[aria-label]:has(> span.rounded-full)');
 export const startTime = (page, index) => row(page, index).getByRole('button', { name: /^\d+:\d{2}\.\d{2}$/ }).nth(0);
 export const transcriptScroll = page => page.locator('[data-transcript-scroll]');
 
@@ -113,7 +115,8 @@ export async function rowValues(page) {
   const values = await rows(page).evaluateAll(elements => elements.map(element => {
     const times = [...element.querySelectorAll('button')].map(button => button.textContent).filter(value => /^\d+:\d{2}\.\d{2}$/.test(value));
     return {
-      speaker: element.querySelector('select').selectedOptions[0].textContent,
+      // The speaker control is Babel's Select: its trigger shows the selected label.
+      speaker: element.querySelector('button[id^="speaker-"]').textContent,
       start: times[0],
       end: times[1],
     };

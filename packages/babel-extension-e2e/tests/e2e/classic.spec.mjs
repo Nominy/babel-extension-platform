@@ -91,7 +91,8 @@ for (const mode of ['classic', 'tiling']) {
     await test.step('Ordinary read-only review still uses the preferred custom editor', async () => {
       await babel.reset('readonly');
       await expect(page.locator(CLASSIC_ROW).locator('textarea')).toHaveValue(ORIGINAL);
-      await expect(page.locator(CLASSIC_ROW).locator('textarea')).not.toBeEditable();
+      // Babel's review page edits a local copy that is never saved; the layout shows Babel's notice.
+      await expect(page.locator('[data-babel-classic-local-edits]')).toHaveText('Read-only: edits are not saved');
       await expect(page.locator('[data-babel-tiling-pane]')).toHaveCount(mode === 'classic' ? 0 : 2);
       await expect(options.locator('[data-role="editor-mode"]')).toHaveValue(mode);
       expect(await options.evaluate(async () => (await chrome.storage.local.get('settings')).settings.editorMode)).toBe(mode);

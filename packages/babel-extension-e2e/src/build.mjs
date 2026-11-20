@@ -59,7 +59,8 @@ async function compile(directory, args) {
 async function copyBuildInputs(source, destination) {
   await mkdir(destination, { recursive: true });
   // package-lock.json: Gold's build hashes it into its application source identity.
-  for (const name of ['src', 'scripts', 'assets', 'models', 'vendor', 'icons', 'options.html', 'popup.html', 'manifest.json', 'model-release.json', 'package.json', 'package-lock.json', 'tsconfig.json', 'esbuild.config.mjs']) {
+  // offline: Review Helper's release build unpacks its pinned D1 store payload from there.
+  for (const name of ['src', 'scripts', 'assets', 'models', 'vendor', 'offline', 'icons', 'options.html', 'popup.html', 'manifest.json', 'model-release.json', 'package.json', 'package-lock.json', 'tsconfig.json', 'esbuild.config.mjs']) {
     try { await access(path.join(source, name)); } catch { continue; }
     await cp(path.join(source, name), path.join(destination, name), { recursive: true, dereference: true });
   }

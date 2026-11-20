@@ -78,7 +78,7 @@ created IDs or `null`; the transcript handler's Boolean result is a different
 contract. Plain text updates preserve annotation metadata. Warning assertions and
 occurrence-specific signal answers remain distinct native operations; the current
 editor has no word acknowledgement (consensus low-confidence words were removed).
-The pinned recreation uses the 2026-11-09 editor (`95009`) and explicit
+The pinned recreation uses the 2026-11-20 editor (`88307`) and explicit
 current API descriptors; unsupported external requests still fail rather than
 simulating successful native mutations.
 
@@ -176,7 +176,7 @@ The snapshot subtree is byte-pinned with `.gitattributes` (`-text`), so Windows
 has converted bytes, restore the indexed fixture bytes; do not regenerate checksums
 to bless a line-ending-only corruption.
 
-The active fixture is the 2026-11-09 captured editor, module `95009`, with
+The active fixture is the 2026-11-20 captured editor, module `88307`, with
 annotation sections and Slate text editing. All four browser projects use it;
 `--grader` adds the Review Grader cases. Submission checks use genuine local
 audio playback to satisfy the new listening gate. No old-editor fallback exists.
@@ -184,8 +184,8 @@ The recreation registers unchanged factories through the native webpack chunk
 boundary, so Helper's exact-version rendering integration is exercised rather
 than bypassed. Its tRPC facade uses captured native query/mutation key shapes,
 including pending-query identification and prefix-based cache invalidation.
-The current reachable graph contains 644 modules, including captured lazy chunks
-`2578`, `3329`, `4106` and `7139`. Only verified complete lazy registrations can resolve;
+The current reachable graph contains 739 modules, including captured lazy chunks
+`41`, `3329`, `3619`, `4106`, `6260`, `7139` and `9193`. Only verified complete lazy registrations can resolve;
 unknown chunks still fail explicitly. The editor's Docs panel uses
 `project.listProjectDocuments` and `project.getProjectDocument` with native Markdown/media
 rendering. Route coverage mounts this same captured editor at both supported URL shapes;

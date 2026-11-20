@@ -74,9 +74,9 @@ test('Tiling arranges three native speaker tracks, docks a dragged pane and rest
   expect(second.x).toBeLessThan(third.x);
   await expect(page.locator('[data-babel-tiling] [role="separator"]')).toHaveCount(2);
 
-  // Drag speaker 3's title onto the bottom edge of speaker 1: speaker 3 docks below speaker 1.
-  const heading = pane('speaker-3').locator('.babel-tiling-heading');
-  const handle = await heading.boundingBox();
+  // Drag speaker 3's grip strip onto the bottom edge of speaker 1: speaker 3 docks below speaker 1.
+  const grip = pane('speaker-3').locator('.babel-tiling-grip');
+  const handle = await grip.boundingBox();
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.mouse.down();
   await page.mouse.move(first.x + first.width / 2, first.y + first.height - 8, { steps: 8 });
