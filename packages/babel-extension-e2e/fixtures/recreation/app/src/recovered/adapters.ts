@@ -3,7 +3,7 @@ import * as ReactDOM from "react-dom";
 import * as jsxRuntime from "react/jsx-runtime";
 import { create as createZustandStore } from "zustand";
 import type { QueryClient } from "@tanstack/react-query";
-import { createNavigationAdapter, createTrpcFacade, type ScenarioAudioTransport, type ScenarioState } from "./scenario-client";
+import { createNavigationAdapter, createTrpcFacade, navigateRecovered, type ScenarioAudioTransport, type ScenarioState } from "./scenario-client";
 import adapterMapping from "./generated/adapterMapping.json";
 
 type AdapterContext = {
@@ -30,6 +30,55 @@ function NextImageAdapter(props: Omit<React.ImgHTMLAttributes<HTMLImageElement>,
   });
 }
 
+type NextLinkProps = Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, "href"> & {
+  href: string;
+  as?: string;
+  replace?: boolean;
+  scroll?: boolean;
+  shallow?: boolean;
+  passHref?: boolean;
+  prefetch?: boolean | "auto" | null;
+  legacyBehavior?: boolean;
+  unstable_dynamicOnHover?: boolean;
+  onNavigate?: (event: { preventDefault: () => void }) => void;
+  ref?: React.Ref<HTMLAnchorElement>;
+};
+
+// Native next/link dispatches into the Next app router, which the recreation does not host.
+// This keeps its anchor and click contract, routing local links through the recovered location.
+function NextLinkAdapter(props: NextLinkProps) {
+  const { href, as, replace, scroll: _scroll, shallow: _shallow, passHref: _passHref, prefetch: _prefetch,
+    legacyBehavior, unstable_dynamicOnHover: _dynamicOnHover, onNavigate, onClick, ...anchorProps } = props;
+  if (legacyBehavior) throw new Error("Recovered next/link does not support legacyBehavior");
+  if (typeof href !== "string" || (as !== undefined && typeof as !== "string")) {
+    throw new Error(`Recovered next/link supports string hrefs only: ${JSON.stringify(href)}`);
+  }
+  const destination = as ?? href;
+  return jsxRuntime.jsx("a", {
+    ...anchorProps,
+    href: destination,
+    onClick: (event: React.MouseEvent<HTMLAnchorElement>) => {
+      onClick?.(event);
+      if (event.defaultPrevented) return;
+      const anchor = event.currentTarget;
+      const target = anchor.getAttribute("target");
+      if ((target && target !== "_self") || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+        || event.button === 1 || anchor.hasAttribute("download")) return;
+      if (new URL(destination, window.location.href).origin !== window.location.origin) {
+        if (replace) {
+          event.preventDefault();
+          window.location.replace(destination);
+        }
+        return;
+      }
+      event.preventDefault();
+      let prevented = false;
+      onNavigate?.({ preventDefault: () => { prevented = true; } });
+      if (!prevented) navigateRecovered(destination, replace);
+    },
+  });
+}
+
 export function createRecoveredAdapters({ queryClient, scenario, audioTransport, loadModule }: AdapterContext) {
   const workerStore = createZustandStore<{
     worker: ScenarioState["worker"] | undefined;
@@ -47,14 +96,15 @@ export function createRecoveredAdapters({ queryClient, scenario, audioTransport,
     jsxRuntime,
     react: React,
     reactDom: ReactDOM,
-    worker: { y: workerStore },
+    worker: { J: workerStore },
     nextImage: { default: NextImageAdapter },
+    nextLink: { __esModule: true, default: NextLinkAdapter },
     navigation,
     trpc: createTrpcFacade(queryClient, audioTransport),
     // Keep the native analytics context/hook, without importing live SDK providers.
     analytics: {
-      get z$() { return loadModule<{ z: unknown }>(adapterMapping.nativeModules.analyticsContext).z; },
-      get ng() { return loadModule<{ n: unknown }>(adapterMapping.nativeModules.analyticsContext).n; },
+      get st() { return loadModule<{ s: unknown }>(adapterMapping.nativeModules.analyticsContext).s; },
+      get yP() { return loadModule<{ y: unknown }>(adapterMapping.nativeModules.analyticsContext).y; },
     },
   };
   return Object.fromEntries(Object.entries(adapterMapping.roles).flatMap(([name, role]) =>

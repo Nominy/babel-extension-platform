@@ -11,8 +11,8 @@ import adapterMapping from "./generated/adapterMapping.json";
 
 // Use the captured tRPC wire codec; only explicit metadata revives Dates.
 const wireCodec = new RecoveredRuntime().load<{
-  ZP: { deserialize: (value: { json: unknown; meta?: unknown }) => unknown };
-}>(adapterMapping.nativeModules.wireCodec).ZP;
+  Ay: { deserialize: (value: { json: unknown; meta?: unknown }) => unknown };
+}>(adapterMapping.nativeModules.wireCodec).Ay;
 
 export type ScenarioState = {
   scenario: string;
@@ -93,7 +93,7 @@ export async function requestProcedure<T = unknown>(
 }
 
 // Captured editor calls and their query utilities, not canned procedure responses.
-// Current native 88307 resolves document queries and QA mutation hooks before their handlers run.
+// Current native 23859 resolves document queries and QA mutation hooks before their handlers run.
 // Their descriptors are explicit; invoking an unimplemented scenario procedure
 // still fails through the server's strict dispatcher, never a synthetic success.
 const procedures = [
@@ -156,7 +156,7 @@ type QueryOptions = Omit<UseQueryOptions<unknown, ScenarioApiError>, "queryKey" 
 type MutationOptions = Omit<UseMutationOptions<unknown, ScenarioApiError, unknown>, "mutationKey" | "mutationFn">;
 
 function queryKey(procedure: string, input?: unknown, type: "query" | "any" = "query") {
-  // Captured tRPC 47856: cache entries include type, while query filters omit it.
+  // Captured tRPC 51140: cache entries include type, while query filters omit it.
   const path = procedure.split(".");
   if (!input && type === "any") return [path];
   return [path, { ...(input !== undefined ? { input } : {}), ...(type === "query" ? { type } : {}) }];
@@ -308,7 +308,7 @@ export function createTrpcFacade(queryClient: QueryClient, audio: ScenarioAudioT
   }
   const utilities = strictNamespace({ ...utils, invalidate: () => queryClient.invalidateQueries() }, "utils");
   return {
-    h: strictNamespace({ ...api, useUtils: () => utilities }, "trpc"),
+    F: strictNamespace({ ...api, useUtils: () => utilities }, "trpc"),
     TRPCReactProvider: ({ children }: { children: React.ReactNode }) => React.createElement(context.Provider, { value: providerValue }, children),
   };
 }

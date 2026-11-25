@@ -134,6 +134,16 @@ function nativeSnapshot(root: HTMLElement | null, editor: RecoveredEditorModule,
   }));
 }
 
+// Module initialization wraps the failing factory's error as `cause`; show the whole chain.
+function describeError(error: unknown): string {
+  const parts: string[] = [];
+  for (let current = error, depth = 0; current !== undefined && depth < 8; depth++) {
+    parts.push(current instanceof Error ? (current.stack ?? current.message) : String(current));
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return parts.join("\nCaused by: ");
+}
+
 class NativeErrorBoundary extends React.Component<{ children: React.ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) { return { error }; }
@@ -141,7 +151,7 @@ class NativeErrorBoundary extends React.Component<{ children: React.ReactNode },
     return this.state.error ? (
       <main className="recovered-error" role="alert">
         <h1>Recovered Babel Runtime Failed</h1>
-        <pre>{this.state.error.stack ?? this.state.error.message}</pre>
+        <pre>{describeError(this.state.error)}</pre>
       </main>
     ) : this.props.children;
   }
