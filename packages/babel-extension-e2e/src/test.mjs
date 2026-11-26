@@ -237,9 +237,15 @@ export const test = base.extend({
             if (stopObserving) await capture('observer-detach', stopObserving);
           } finally {
             if (context) {
-              const closed = await capture('context-close', () => context.close());
-              // This Browser belongs to the attested temporary persistent context, never a relay.
-              if (!closed.ok) await context.browser().close();
+              let closing;
+              const closed = await capture('context-close', () => (closing = context.close()));
+              // A persistent context has no separate Browser (context.browser() is null): let the in-flight close
+              // finish, bounded, so the profile is released and the report carries the real close duration.
+              if (!closed.ok && closing) {
+                const started = Date.now();
+                const drained = await withDeadline(() => closing, 60_000, 'Persistent context did not close within 60000ms').then(() => true, () => false);
+                Object.assign(teardownErrors.at(-1), { drained, drainedAfterMs: Date.now() - started });
+              }
             }
           }
         } finally {

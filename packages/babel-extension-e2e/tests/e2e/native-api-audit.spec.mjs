@@ -254,18 +254,10 @@ test('native API audit: Tiling partial typing, native-vocabulary autocomplete, U
   expect(tagSave.action.annotations.find(annotation => annotation.id === 'row-1').content).toBe(withTag);
   await healthy();
 
-  const beforeSpeaker = await nativeState(page);
-  await classicRow(page, 'row-1').locator('[data-babel-classic-speaker]').dblclick();
-  await page.getByRole('option', { name: 'Speaker 2', exact: true }).click();
-  await expect(page.locator('[data-babel-tiling-pane="speaker-2"]').locator('[data-annotation-id="row-1"]')).toBeVisible();
-  await expect.poll(() => regionTimes(page, 'row-1')).toMatchObject({ start: 0.5, end: 2.5, trackId: 'speaker-2' });
-  expect((await nativeState(page)).undoDepth).toBe(beforeSpeaker.undoDepth + 1);
-  await healthy();
-  await undo(page).click();
-  await expect(page.locator('[data-babel-tiling-pane="speaker-1"]').locator('[data-annotation-id="row-1"]')).toBeVisible();
-  await expect.poll(() => nativeState(page)).toMatchObject({ annotations: beforeSpeaker.annotations, undoDepth: beforeSpeaker.undoDepth });
-  await expectRegions(page, beforeSpeaker.annotations);
-  await healthy();
+  // Helper 87dd505: a Tiling row carries no speaker select (its pane is the speaker); the select stays in
+  // Classic and Babel's layout, so the native speaker change is audited in Classic below.
+  await expect(page.locator('[data-babel-tiling-pane] [data-babel-classic-speaker]')).toHaveCount(0);
+  const beforeZoomState = await nativeState(page);
 
   const beforeZoom = await page.evaluate(() => window.NativeAuditReader.readBabelPlaybackBindings().zoomValue);
   expect(typeof beforeZoom).toBe('number');
@@ -278,13 +270,37 @@ test('native API audit: Tiling partial typing, native-vocabulary autocomplete, U
   await page.keyboard.press('PageUp');
   await expect.poll(() => page.evaluate(() => window.NativeAuditReader.readBabelPlaybackBindings().zoomValue)).not.toBe(beforeZoom);
   await expect.poll(async () => (await region.boundingBox()).width).not.toBeCloseTo(beforeWidth, 0);
-  await expectRegions(page, beforeSpeaker.annotations);
-  await expect.poll(() => nativeState(page)).toMatchObject({ annotations: beforeSpeaker.annotations, undoDepth: beforeSpeaker.undoDepth });
+  await expectRegions(page, beforeZoomState.annotations);
+  await expect.poll(() => nativeState(page)).toMatchObject({ annotations: beforeZoomState.annotations, undoDepth: beforeZoomState.undoDepth });
   await healthy();
   const finalSave = await saved(page, babel);
   expect(finalSave.action.annotations.find(annotation => annotation.id === 'row-1').content).toBe(withTag);
   expect(finalSave.action.annotations.filter(annotation => annotation.processedRecordingId === 'speaker-2'))
     .toEqual(original.annotations.filter(annotation => annotation.processedRecordingId === 'speaker-2'));
+  await healthy();
+
+  // Classic keeps the row speaker select: one native speaker change is one Undo step that moves row and region.
+  const classic = await babel.options('helper');
+  await classic.locator('[data-role="editor-mode"]').selectOption('classic');
+  await expect(classic.locator('[data-role="status"]')).toContainText('Layout applies after you reload the page');
+  await classic.close();
+  await page.reload();
+  await expect(classicRow(page, 'row-1').locator('textarea')).toHaveValue(withTag);
+  await expect(page.locator('[data-babel-tiling]')).toHaveCount(0);
+  await audioReady(page);
+  await installReader(page);
+  await healthy();
+  const beforeSpeaker = await nativeState(page);
+  await classicRow(page, 'row-1').locator('[data-babel-classic-speaker]').dblclick();
+  await page.getByRole('option', { name: 'Speaker 2', exact: true }).click();
+  await expect.poll(() => regionTimes(page, 'row-1')).toMatchObject({ start: 0.5, end: 2.5, trackId: 'speaker-2' });
+  await expect.poll(async () => (await nativeState(page)).annotations.find(annotation => annotation.id === 'row-1').processedRecordingId)
+    .toBe('speaker-2');
+  expect((await nativeState(page)).undoDepth).toBe(beforeSpeaker.undoDepth + 1);
+  await healthy();
+  await undo(page).click();
+  await expect.poll(() => nativeState(page)).toMatchObject({ annotations: beforeSpeaker.annotations, undoDepth: beforeSpeaker.undoDepth });
+  await expectRegions(page, beforeSpeaker.annotations);
   await healthy();
   await evidence(page, testInfo, 'native-tiling-api-audit', { vocabulary, original, saved: finalSave.action.annotations });
 });

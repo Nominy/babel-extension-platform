@@ -101,7 +101,10 @@ test.describe('real extension review surfaces', () => {
   test.use({ extensions: ['helper', 'gold', 'review'] });
   test('Helper appearance and Gold preview render with shared surfaces', async ({ page, babel }) => {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await babel.setExtensionSettings('gold', { backendBaseUrl: babel.apiURL, openRouterApiKey: 'e2e-non-secret-admission-key', audioInputEnabled: false, l0ReplacementPreviewEnabled: false, localModelsEnabled: false });
+    // Gold 0.4 times and drafts either with downloaded local models or on the Remote GPU (the e2e server);
+    // the legacy localModelsEnabled/l0ReplacementPreviewEnabled flags no longer exist.
+    await babel.setExtensionSettings('gold', { executionLocation: 'remote', backendBaseUrl: babel.apiURL, l0CustomBaseUrl: babel.apiURL,
+      openRouterApiKey: 'e2e-non-secret-admission-key', audioInputEnabled: false, llmRefinementEnabled: false });
     await babel.reset('baseline');
     await ready(page);
     await page.locator('[data-babel-helper-appearance-button]').click();
@@ -151,9 +154,9 @@ test.describe('real extension review surfaces', () => {
     await expect(goldLauncher).toHaveCSS('background-color', 'rgb(245, 240, 255)');
     await expect(goldLauncher).toHaveCSS('border-radius', '6px');
     await goldLauncher.click();
-    await expect(page.locator('#babel-gold-drafting-overlay .bgd-status')).toContainText('Draft ready.');
+    await expect(page.locator('#babel-gold-drafting-overlay .bgd-status')).toContainText(/^Draft ready[.:]/);
     await expect(page.locator('#babel-gold-drafting-overlay .bgd-activity')).toBeHidden();
-    await expect(page.getByRole('button', { name: 'Apply Draft', exact: true })).toHaveCSS('background-color', 'rgb(124, 58, 237)');
+    await expect(page.getByRole('button', { name: 'Apply draft', exact: true })).toHaveCSS('background-color', 'rgb(124, 58, 237)');
     await expect(page.locator('#babel-gold-drafting-overlay .bgd-header')).toHaveCSS('background-color', 'rgb(250, 245, 255)');
     await expect(page.locator('#babel-gold-drafting-overlay .bgd-dialog')).toHaveCSS('border-color', 'rgb(234, 223, 247)');
     await page.screenshot({ path: path.join(screenshots, 'gold-preview.png') });

@@ -347,14 +347,21 @@ import { e2eLiteralRow as e2ePlaceholderLiteralRow } from '@nominy/babel-inferen
   return cached;
 }
 
-/** A marked graph call: the graph's transport-verified bytes, no neural execution, an e2eFixture placement record. */
+/** A marked graph call: the graph's transport-verified bytes, no neural execution, an e2eFixture placement record. The
+ * LLM-only encoder is the release's e2e graph with the bundle's byte patch, so its transport bytes are those two files;
+ * its record carries the patch's pinned hash (the synthetic sidecar declares no real patched-graph identity). */
 async function e2ePlaceholderGraphRun(key: GraphKey): Promise<void> {
   activePipelineSignal?.throwIfAborted();
   requestedGraphs.add(key);
   const path = NEURAL_GRAPHS[key];
-  await cachedArrayBuffer(path);
+  let sha256 = (INFERENCE_RELEASE.graphs as Readonly<Record<string, string>>)[path];
+  if (key === 'llmEncoder') {
+    await cachedArrayBuffer(E2E_GRAPH_PATH);
+    await cachedArrayBuffer(LFM3_LLM_ENCODER_PATCH_PATH);
+    sha256 = (INFERENCE_RELEASE.resources as Readonly<Record<string, string>>)[LFM3_LLM_ENCODER_PATCH_PATH];
+  } else await cachedArrayBuffer(path);
   const runs = (placementDiagnostics.get(path)?.verifiedRuns ?? 0) + 1;
-  placementDiagnostics.set(path, Object.freeze({ path, sha256: (INFERENCE_RELEASE.graphs as Readonly<Record<string, string>>)[path],
+  placementDiagnostics.set(path, Object.freeze({ path, sha256,
     e2eFixture: true, notGpuExecution: true, requiredGpuNodes: 1, verifiedGpuNodes: 1, gpuPrograms: 1,
     allowedHostMetadataNodes: 0, storageAliasNodes: 0, constantNodes: 0, verifiedRuns: runs, executedRuns: runs }));
 }
@@ -400,7 +407,7 @@ function e2ePlaceholderFrames(row: LearnedRow, window: RowDecodeWindow, totalFra
 }`);
   // Without a row head, rows follow the lane energy: a 40 ms frame is inside when one of its 10 ms frames clears the
   // lane's activity threshold. Gold's candidate decoder, RMS refinement and edge fallback padding stay real.
-  replaceFunction('inferLearnedRows', `async function inferLearnedRows(own: SharedLane, _other: SharedLane | null, callbacks?: InferenceCallbacks): Promise<LearnedRow[]> {
+  replaceFunction('inferLearnedRows', `async function inferLearnedRows(own: SharedLane, _peer: SegmentationPeer<Uint16Array> | null, callbacks?: InferenceCallbacks): Promise<LearnedRow[]> {
   if (!own.frames) return [];
   await getSegmentationModel();
   await e2ePlaceholderGraphRun('segmentation');
@@ -434,17 +441,22 @@ function e2ePlaceholderFrames(row: LearnedRow, window: RowDecodeWindow, totalFra
     endFrame: spans[index]![1], angleProbs: new Array<number>(model.config.angleClasses.length).fill(0) })) };
 }`);
   // The LLM row text is the row's words verbatim; units are the literal parser's surfaces of that text, so the decode
-  // record, hydration and rendering stay Gold's own.
+  // record, hydration and rendering stay Gold's own. The declaration picks the encoder graph (the LLM-only encoder when
+  // declared) and the piece size as in the real runtime; ctcHint and speculation only steer real generation.
   replaceFunction('transcribeLlmRow', `async function transcribeLlmRow(own: SharedLane, rows: readonly LearnedRow[], segmentIndex: number, _decoder: Lfm3Decoder,
-  model: E2EModel, _resources: E2ETextResources, callbacks?: InferenceCallbacks): Promise<DecodedLlmChunk | null> {
+  declaration: TextDecoderDeclaration, model: E2EModel, _resources: E2ETextResources, callbacks?: InferenceCallbacks): Promise<DecodedLlmChunk | null> {
   const row = rows[segmentIndex]!;
   const window = rowDecodeWindow(row, own.frames, rows[segmentIndex - 1]?.endSample ?? null, rows[segmentIndex + 1]?.startSample ?? null);
   if (!window) return null;
   const words = (row as E2EPlaceholderRow).e2eWords ?? E2E_PLACEHOLDER_WORDS, text = words.map(word => word.text).join(' ');
   const samples = own.raw.subarray(row.startSample, row.endSample), pieces: L0LlmChunk['pieces'] = [];
-  for (const [start, end] of llmRowPieces(samples, row.endSample - row.startSample, SAMPLE_RATE)) {
+  // A release that ships the LLM encoder patch declares it as the row encoder; Gold's synthetic declaration omits the
+  // encoder entry while its bundle (every release file) carries the patch, which Gold's GPU-evidence audit then requires.
+  const encoderKey = declaration.encoder || currentBundleFiles.has(LFM3_LLM_ENCODER_PATCH_PATH) ? 'llmEncoder' as const : 'e2e' as const;
+  const wholeRowSamples = declaration.wholeRowMaxSeconds === undefined ? undefined : Math.floor(declaration.wholeRowMaxSeconds * SAMPLE_RATE);
+  for (const [start, end] of llmRowPieces(samples, row.endSample - row.startSample, SAMPLE_RATE, wholeRowSamples)) {
     activePipelineSignal?.throwIfAborted();
-    await e2ePlaceholderGraphRun('e2e');
+    await e2ePlaceholderGraphRun(encoderKey);
     emitInferenceProgress(callbacks, { phase: 'row-llm', model: 'lfm3', lane: own.lane, clip: segmentIndex + 1,
       completed: 1, total: 1, unit: 'generated tokens', phaseCompleted: true });
     if (pipelineTextDecoder) { pipelineTextDecoder.runs++; pipelineTextDecoder.stopped++; }

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { nativeCapture } from '../../../../../../babel-helper-extension-repo/tests/fixtures/native-render-capture.mjs';
-import { nativeFactorySource, nativeEditorModuleId } from '../../../../../../babel-helper-extension-repo/tests/fixtures/native-factory-source.mjs';
+import { nativeFactorySource, nativeEditorModuleId, nativeWaveModuleId, nativeRegionsModuleId } from '../../../../../../babel-helper-extension-repo/tests/fixtures/native-factory-source.mjs';
 
 // Deliberately not a full Split UI test: actual captured browser player/region
 // classes plus the exact current callback, with controlled recording observers.
@@ -32,10 +32,11 @@ test('current leadership callback preserves real native active query and side ef
     [excluded.right, 'loopId'], [exclusion.expression, 'exclude'], [active.expression, 'active'], [loop.expression, 'loop'],
     [loop.arguments[4].expression, 'transport'],
   ].map(([reference, role]) => [reference.getText(capture.ast), role]));
-  const factories = Object.fromEntries(['99407', '94846'].map(id => [id, nativeFactorySource(Number(id))]));
+  const nativeIds = { wave: String(nativeWaveModuleId), regions: String(nativeRegionsModuleId) };
+  const factories = Object.fromEntries(Object.values(nativeIds).map(id => [id, nativeFactorySource(Number(id))]));
   const bundled = await build({ entryPoints: [`${workspace}/babel-helper-extension-repo/src/content/native-render-wave.ts`], bundle: true, write: false, format: 'iife', globalName: 'WaveQueryProduct', platform: 'browser' });
   await page.addScriptTag({ content: bundled.outputFiles[0].text });
-  await page.evaluate(({ factories, callbackSource, callbackBindings }) => {
+  await page.evaluate(({ factories, nativeIds, callbackSource, callbackBindings }) => {
     document.body.style.cssText = 'font:16px system-ui;background:#fafafa;color:#222;margin:24px';
     document.querySelector('#root').innerHTML = '<h1>Current native active-query browser smoke</h1><p>Real captured WaveSurfer + regions. Controlled observers, not the Split editor UI.</p><button id="run-native-smoke">Run native playback comparison</button><pre id="native-result">Ready</pre><section id="waves"></section>';
     const load = id => {
@@ -43,9 +44,12 @@ test('current leadership callback preserves real native active query and side ef
       const require = dependency => { throw new Error(`Unexpected native dependency ${dependency}`); };
       require.d = (target, entries) => { for (const [key, get] of Object.entries(entries)) Object.defineProperty(target, key, { get }); };
       new Function(`return (${factories[id]})`)()({}, exports, require);
-      return exports.Z;
+      // Each captured module has exactly one (minified-name) export: the WaveSurfer / Regions class.
+      const names = Object.getOwnPropertyNames(exports);
+      if (names.length !== 1) throw new Error(`Native module ${id} exports ${names.join(', ')}; expected exactly one class`);
+      return exports[names[0]];
     };
-    const NativeWave = load('99407'), NativeRegions = load('94846');
+    const NativeWave = load(nativeIds.wave), NativeRegions = load(nativeIds.regions);
     const notices = [], adapters = WaveQueryProduct.createNativeWaveAdapters(value => notices.push(value));
     const worlds = [], errors = [];
     // Valid PCM16 media consumed by the real HTMLAudioElement decoder/player.
@@ -142,7 +146,7 @@ test('current leadership callback preserves real native active query and side ef
       }
     }, { once: true });
     window.disposeNativeWaveSmoke = () => { adapters.release(); for (const world of worlds) for (const track of world.trackIDs) world.registry[track].wavesurfer.destroy(); URL.revokeObjectURL(audioURL); };
-  }, { factories, callbackSource, callbackBindings });
+  }, { factories, nativeIds, callbackSource, callbackBindings });
   let evidence;
   try {
     await test.step('real media, region queries, leadership and callback side effects', async () => {

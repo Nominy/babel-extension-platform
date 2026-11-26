@@ -133,27 +133,30 @@ test('native enhancement handoff retains paused position and latest metadata-emp
   await page.getByRole('button', { name: 'Play all tracks', exact: true }).click();
   await expect.poll(async () => (await inspect(page)).tracks.every(track => !track.paused && track.time > 4.5)).toBe(true);
   await expect.poll(async () => (await inspect(page)).listening.percent).toBeGreaterThan(mixed.listening.percent);
+  // Editor 23859's streaming player (nY) keeps one source: switching back to the original URL never releases it, so
+  // there is no `emptied` phase any more. The latest seek is issued inside the switch instead: on the native pause
+  // Helper's switch makes while playing, back to 2 s (behind the ~5 s pre-switch position it must not restore).
   await page.evaluate(async () => {
     const bindings = window.EnhancementHandoffRuntime.readBabelPlaybackBindings();
-    window.enhancementHandoffEmptySeek = false;
-    bindings.waves[0].getMediaElement().addEventListener('emptied', () => {
-      window.enhancementHandoffEmptySeek = true;
-      window.EnhancementHandoffRuntime.readBabelPlaybackBindings().seekToTime(6.25);
+    window.enhancementHandoffSwitchSeek = false;
+    bindings.waves[0].getMediaElement().addEventListener('pause', () => {
+      window.enhancementHandoffSwitchSeek = true;
+      window.EnhancementHandoffRuntime.readBabelPlaybackBindings().seekToTime(2);
     }, { once: true });
     await window.__babelHelperAudioEnhancementBridge.selectStrength(0);
   });
-  expect(await page.evaluate(() => window.enhancementHandoffEmptySeek)).toBe(true);
+  expect(await page.evaluate(() => window.enhancementHandoffSwitchSeek)).toBe(true);
   await expect.poll(async () => {
     const current = await inspect(page);
     return current.state.status === 'ready' && current.state.strength === 0 &&
-      current.tracks.every(track => !track.paused && track.time >= 6.2 && track.mediaTime >= 6.2);
+      current.tracks.every(track => !track.paused && track.time >= 2 && track.time < 4.4 && track.mediaTime >= 2 && track.mediaTime < 4.4);
   }).toBe(true);
   await page.evaluate(() => window.EnhancementHandoffRuntime.readBabelPlaybackBindings().waves.forEach(wave => wave.pause()));
   const restored = await inspect(page);
   expectPreserved(before, restored);
   for (const track of restored.tracks) {
-    expect(track.time).toBeGreaterThanOrEqual(6.2);
-    expect(track.time).toBeLessThan(9);
+    expect(track.time).toBeGreaterThanOrEqual(2);
+    expect(track.time).toBeLessThan(4.5);
     expect(track.paused).toBe(true);
   }
   await expect(page.locator('[data-babel-helper-audio-enhancement]')).toHaveAttribute('aria-busy', 'false');

@@ -129,7 +129,7 @@ test('project style guide returns renderable local content, typed dates and owne
   const response = await query(state.project.projectId);
   assert.equal(response.status, 200);
   const { json: guide, meta } = JSON.parse(response.body).result.data;
-  assert.match(guide.content, /## Turn boundaries/);
+  assert.match(guide.content, /## 1\. Turn boundaries/);
   assert.match(guide.content, /\| Spoken greeting \|/);
   assert.match(guide.content, /!\[.+\]\(asset:\/\/turn-boundaries\)/);
   assert.deepEqual(meta.values.createdAt, ['Date']);

@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   QueryClient,
+  skipToken,
   useMutation,
   useQuery,
   type UseMutationOptions,
@@ -155,11 +156,11 @@ const procedures = [
 type QueryOptions = Omit<UseQueryOptions<unknown, ScenarioApiError>, "queryKey" | "queryFn">;
 type MutationOptions = Omit<UseMutationOptions<unknown, ScenarioApiError, unknown>, "mutationKey" | "mutationFn">;
 
-function queryKey(procedure: string, input?: unknown, type: "query" | "any" = "query") {
-  // Captured tRPC 51140: cache entries include type, while query filters omit it.
+function queryKey(procedure: string, input?: unknown, type: "query" | "any" = "query", skipped = false) {
+  // Captured tRPC 51140: cache entries include type, while query filters omit it; a skipToken input is left out.
   const path = procedure.split(".");
   if (!input && type === "any") return [path];
-  return [path, { ...(input !== undefined ? { input } : {}), ...(type === "query" ? { type } : {}) }];
+  return [path, { ...(input !== undefined && !skipped ? { input } : {}), ...(type === "query" ? { type } : {}) }];
 }
 
 function strictNamespace(values: Record<string, unknown>, name: string): Record<string, unknown> {
@@ -252,7 +253,9 @@ export function createScenarioAudioTransport(scenario: ScenarioState): ScenarioA
   };
 }
 
-export function createTrpcFacade(queryClient: QueryClient, audio: ScenarioAudioTransport) {
+// `nativeSkipToken` reads query-core's skipToken from the editor's own runtime: the editor passes that
+// instance as input when a query has no input yet, and captured tRPC 51140 then disables the query.
+export function createTrpcFacade(queryClient: QueryClient, audio: ScenarioAudioTransport, nativeSkipToken: () => unknown) {
   class ScenarioTrpcClient {
     requestAsPromise(request: { type: "query" | "mutation"; path: string; input: unknown; signal?: AbortSignal }) {
       if (!procedures.includes(request.path)) throw new Error(`Uncaptured tRPC procedure: ${request.path}`);
@@ -270,6 +273,7 @@ export function createTrpcFacade(queryClient: QueryClient, audio: ScenarioAudioT
   const providerValue = { client, queryClient };
   const context = React.createContext(providerValue);
   const queryProcedure = (procedure: string, input: unknown, signal?: AbortSignal) => client.query(procedure, input, { signal });
+  const skipped = (input: unknown) => input === nativeSkipToken();
   const api: Record<string, unknown> = {};
   const utils: Record<string, unknown> = {};
   for (const procedure of procedures) {
@@ -278,10 +282,11 @@ export function createTrpcFacade(queryClient: QueryClient, audio: ScenarioAudioT
     const utilityMethods = (utils[namespace] ??= {}) as Record<string, unknown>;
     methods[name] = {
       useQuery(input?: unknown, options?: QueryOptions) {
+        const skip = skipped(input);
         return useQuery({
           ...options,
-          queryKey: queryKey(procedure, input),
-          queryFn: ({ signal }) => queryProcedure(procedure, input, signal),
+          queryKey: queryKey(procedure, input, "query", skip),
+          queryFn: skip ? skipToken : ({ signal }) => queryProcedure(procedure, input, signal),
         }, queryClient);
       },
       useMutation(options?: MutationOptions) {
@@ -293,13 +298,13 @@ export function createTrpcFacade(queryClient: QueryClient, audio: ScenarioAudioT
       },
     };
     utilityMethods[name] = {
-      invalidate: (input?: unknown) => queryClient.invalidateQueries({ queryKey: queryKey(procedure, input, "any") }),
-      refetch: (input?: unknown) => queryClient.refetchQueries({ queryKey: queryKey(procedure, input, "any") }),
-      cancel: (input?: unknown) => queryClient.cancelQueries({ queryKey: queryKey(procedure, input, "any") }),
-      fetch: (input?: unknown) => queryClient.fetchQuery({ queryKey: queryKey(procedure, input), queryFn: ({ signal }) => queryProcedure(procedure, input, signal) }),
-      prefetch: (input?: unknown) => queryClient.prefetchQuery({ queryKey: queryKey(procedure, input), queryFn: ({ signal }) => queryProcedure(procedure, input, signal) }),
-      getData: (input?: unknown) => queryClient.getQueryData(queryKey(procedure, input)),
-      setData: (input: unknown, updater: unknown) => queryClient.setQueryData(queryKey(procedure, input), updater),
+      invalidate: (input?: unknown) => queryClient.invalidateQueries({ queryKey: queryKey(procedure, input, "any", skipped(input)) }),
+      refetch: (input?: unknown) => queryClient.refetchQueries({ queryKey: queryKey(procedure, input, "any", skipped(input)) }),
+      cancel: (input?: unknown) => queryClient.cancelQueries({ queryKey: queryKey(procedure, input, "any", skipped(input)) }),
+      fetch: (input?: unknown) => queryClient.fetchQuery({ queryKey: queryKey(procedure, input, "query", skipped(input)), queryFn: ({ signal }) => queryProcedure(procedure, input, signal) }),
+      prefetch: (input?: unknown) => queryClient.prefetchQuery({ queryKey: queryKey(procedure, input, "query", skipped(input)), queryFn: ({ signal }) => queryProcedure(procedure, input, signal) }),
+      getData: (input?: unknown) => queryClient.getQueryData(queryKey(procedure, input, "query", skipped(input))),
+      setData: (input: unknown, updater: unknown) => queryClient.setQueryData(queryKey(procedure, input, "query", skipped(input)), updater),
     };
   }
   for (const namespace of Object.keys(api)) {

@@ -5,8 +5,10 @@ import { ready, SAVE } from './native-helpers.mjs';
 const LABEL = 'transcriptions.submitTranscriptionErrorLabel';
 const WHOLE = 'Does the highlight capture the whole error?';
 const MEANING = 'Did this error change the meaning?';
-const GUIDE = '# Synthetic error-labeling policy\nJudge only the highlighted error. Independent context discrepancies do not make it incomplete.\nNotes are optional and remain manual.';
-const HUMAN = 'Human transcript wrong?';
+// Real Babel style guides number their points (Helper's appeal startup check reads them).
+const GUIDE = '# Synthetic error-labeling policy\n## 1. Highlighted error\nJudge only the highlighted error. Independent context discrepancies do not make it incomplete.\nNotes are optional and remain manual.';
+// Native 23859 asks the inverse question (value = !humanTranscriptWrong): "Yes" means humanTranscriptWrong: false.
+const HUMAN = 'Is the human transcript correct?';
 const initialFill = page => page.getByRole('button', { name: 'Initial fill', exact: true });
 const prefix = 'сначала мы решили обсудить новый фильм после вечера потом он сказал что этот актёр всегда был'.split(' ');
 const suffix = 'из-за своих проблем но при этом очень хорошо сыграл роль и нам всем понравилась эта история'.split(' ');
@@ -124,7 +126,7 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     expect(alignment.diffEndSeconds - alignment.diffStartSeconds).toBeCloseTo(0.4, 5);
     await expect.poll(() => page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks.map(track => [track.id, track.volume]))).toEqual([['speaker-1', 1], ['speaker-2', 0]]);
     await expect.poll(() => page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks[0].currentTime)).toBeCloseTo(alignment.contextStartSeconds, 2);
-    await page.getByRole('button', { name: 'Replay segment', exact: true }).click();
+    await page.getByRole('button', { name: 'Jump to edit (Alt+J)', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Pause all tracks', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Pause all tracks', exact: true }).click();
 
@@ -143,7 +145,7 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     await initialFill(page).click();
     await settledPhase(page, 'filled');
     await expect(page.getByRole('group', { name: MEANING, exact: true }).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('group', { name: HUMAN, exact: true }).getByRole('button', { name: 'No', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('group', { name: HUMAN, exact: true }).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.locator('input[name="notes"]')).toHaveValue('Keep my manual notes');
     await expect(page.locator('input[name="otherIssues"]')).toHaveValue('Keep my manual issue');
     expect(requests.draft).toHaveLength(1);
@@ -178,7 +180,7 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     holdDraft.resolve(); holdDraft = null;
     await settledPhase(page, 'error');
     await expect(page.locator('input[name="notes"]')).toHaveValue('Edited during provider request');
-    await expect(page.getByRole('group', { name: HUMAN, exact: true }).getByRole('button', { name: 'No', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('group', { name: HUMAN, exact: true }).getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'false');
     expect((await babel.state()).calls.filter(call => call.procedure === LABEL)).toHaveLength(0);
     await initialFill(page).click();
     await settledPhase(page, 'filled');
@@ -247,7 +249,7 @@ test('error-task deletion shares three-word-padded text, model audio, playback a
     return Math.abs((left.left + left.width / 2 + right.left + right.width / 2) / 2 - (view.left + view.width / 2));
   });
   await expect.poll(centeringError).toBeLessThan(3);
-  await page.getByRole('button', { name: 'Replay segment', exact: true }).click();
+  await page.getByRole('button', { name: 'Jump to edit (Alt+J)', exact: true }).click();
   let previous = -1;
   await expect.poll(async () => {
     const track = await page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks[0]);

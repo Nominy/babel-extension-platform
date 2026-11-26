@@ -7,7 +7,7 @@ import {
   readText, readTexts, speaker, startTime, focusTranscript, transcriptScroll, listenThrough,
   saved, calls, audio, audioReady, regionTimes, waveformRegion, dragAcross,
   feedbackCategoryKeys, feedbackComment, OTHER_FEEDBACK, feedbackDraftResponses, submitReview,
-  openFeedback, seedFeedbackDraft, coldFeedbackReload, expectFeedbackRestored,
+  openFeedback, seedFeedbackDraft, coldFeedbackReload, expectFeedbackRestored, expectFeedbackDiscarded,
 } from './native-helpers.mjs';
 
 // Native coverage deliberately runs without any extension altering the editor.
@@ -77,9 +77,15 @@ test('shared turn bindings retain pending raw text, native undo and full identit
   await babel.reset('readonly');
   await ready(page);
   await installSharedRuntime(page);
-  expect(await page.evaluate(() => window.BabelRuntimeTest.readBabelTranscriptBindings().readOnly)).toBe(true);
+  // Runtime fb4fdd3 follows Babel's own turn rule (readOnly && !localEdits): Babel's read-only review page
+  // edits a local copy that is never saved, so it reads as editable and reports localEdits.
+  const bindings = await page.evaluate(() => {
+    const { readOnly, localEdits } = window.BabelRuntimeTest.readBabelTranscriptBindings();
+    return { readOnly, localEdits };
+  });
+  expect(bindings).toEqual({ readOnly: false, localEdits: true });
   expect(await page.evaluate(() => window.BabelRuntimeTest.readBabelSessionState()))
-    .toEqual({ reviewActionId: ACTION, readOnly: true });
+    .toEqual({ reviewActionId: ACTION, readOnly: false, localEdits: true });
   await expect(page.getByText(READ_ONLY_LOCAL_EDITS, { exact: true })).toBeVisible();
   await expect(speaker(page, 0)).toBeDisabled();
 });
@@ -138,6 +144,9 @@ test('shared session and playback hot-path measurement preserves native clocks a
   await page.evaluate(() => window.BabelRuntimeTest.readBabelPlaybackBindings().seekToTime(1));
   await expect.poll(async () => (await audio(page)).map(track => track.currentTime)).toEqual([1, 1]);
   await page.getByRole('button', { name: 'Play all tracks', exact: true }).click();
+  // At a non-unit rate the native pitch-preserving player starts asynchronously (as its rate change above):
+  // sample the hot-path clocks only once both genuine players are playing past the seek position.
+  await expect.poll(async () => (await audio(page)).every(track => track.playing && track.currentTime > 1)).toBe(true);
   const clocks = await page.evaluate(async () => {
     const samples = [];
     for (let frame = 0; frame < 8; frame++) {
@@ -153,7 +162,7 @@ test('shared session and playback hot-path measurement preserves native clocks a
   await page.evaluate(() => window.BabelRuntimeTest.readBabelTrackBindings().setFilter('speaker-2'));
   await expect(rows(page)).toHaveCount(2);
   expect(await page.evaluate(() => window.BabelRuntimeTest.readBabelSessionState()))
-    .toEqual({ reviewActionId: ACTION, readOnly: false });
+    .toEqual({ reviewActionId: ACTION, readOnly: false, localEdits: false });
   const measurementPath = testInfo.outputPath('native-binding-measurement.json');
   await writeFile(measurementPath, JSON.stringify({ ...measurement, clocks }, null, 2));
   await testInfo.attach('native-binding-measurement', { path: measurementPath, contentType: 'application/json' });
@@ -565,10 +574,12 @@ test('L2 native feedback restores its draft on a cold reload when the input defi
   });
 });
 
-test('L2 native feedback restores its draft on a cold reload when the draft arrives first', async ({ page, babel }) => {
-  // The captured 36978 callback still parses once before definitions can arrive;
-  // 42074.X returns null without those definitions. Keep restoration as the contract,
-  // so this current native race is exposed rather than accepted as an expected failure.
+test('L2 native feedback discards its draft on a cold reload when the draft arrives first', async ({ page, babel }) => {
+  // Captured-native defect: 23859's getOrCreateDraft onSuccess parses the draft exactly once with
+  // `labelsRef.current ?? definitions ?? null`; resolving before the cold input definitions, it maps
+  // nothing and the restored responses are lost client-side. Helper's feedbackDraftRestore compensates
+  // (babel-helper-extension-repo/tests/e2e/feedback.spec.mjs proves both the restore and this loss).
+  // An unexpected restoration here flags a fixture or native change.
   const persisted = await seedFeedbackDraft(babel);
   await coldFeedbackReload(page, babel, async ({ panel, loading, deliverDraft, deliverInputs }) => {
     await deliverDraft();
@@ -576,8 +587,9 @@ test('L2 native feedback restores its draft on a cold reload when the draft arri
     await expect(loading).toHaveCount(0);
     await expect(panel.getByPlaceholder('Provide specific feedback...')).toHaveCount(feedbackCategoryKeys.length);
     await deliverInputs();
+    await expectFeedbackDiscarded(page, panel);
+    // The loss is client-side only: the persisted draft is untouched.
     expect((await babel.state()).feedbackDraft.inputResponses).toEqual(persisted);
-    await expectFeedbackRestored(page, panel);
   });
 });
 

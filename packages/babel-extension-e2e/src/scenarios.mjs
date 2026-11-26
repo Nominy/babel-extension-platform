@@ -91,7 +91,9 @@ export function createScenario(name = 'baseline', overrides = {}, baseURL = '') 
   const readOnly = name === 'readonly' || name === 'diff';
   if (readOnly) action.actionDecision = 'pass';
   const state = {
-    scenario: name, project: { projectId: IDS.project, category: 'transcription', productKind: 'transcription', projectName: 'RU-tx-gold-non-bg', name: 'RU-tx-gold-non-bg' },
+    // Babel's project row: the editor's lintingProject resolves tags from language + transcriptionVariant.
+    scenario: name, project: { projectId: IDS.project, category: 'transcription', productKind: 'transcription', projectName: 'RU-tx-gold-non-bg', name: 'RU-tx-gold-non-bg',
+      language: 'ru', transcriptionVariant: 'gold-non-bg' },
     projectStyleGuide: {
       id: '55555555-5555-4555-8555-555555555555', version: 1, createdAt: FIXED_TIME,
       content: [
@@ -99,13 +101,13 @@ export function createScenario(name = 'baseline', overrides = {}, baseURL = '') 
         '',
         'This guide applies only to the local two-speaker recording.',
         '',
-        '## Turn boundaries',
+        '## 1. Turn boundaries',
         '',
         'Keep each speaker on their own lane. Start a turn at the first audible word and end it after the last audible word; leave silence outside the turn.',
         '',
         '![A speaker turn bounded by silence](asset://turn-boundaries)',
         '',
-        '## Text and sound tags',
+        '## 2. Text and sound tags',
         '',
         '| What you hear | Transcription |',
         '| --- | --- |',

@@ -100,7 +100,8 @@ export function createRecoveredAdapters({ queryClient, scenario, audioTransport,
     nextImage: { default: NextImageAdapter },
     nextLink: { __esModule: true, default: NextLinkAdapter },
     navigation,
-    trpc: createTrpcFacade(queryClient, audioTransport),
+    trpc: createTrpcFacade(queryClient, audioTransport,
+      () => loadModule<{ hT: unknown }>(adapterMapping.nativeModules.queryCore).hT),
     // Keep the native analytics context/hook, without importing live SDK providers.
     analytics: {
       get st() { return loadModule<{ s: unknown }>(adapterMapping.nativeModules.analyticsContext).s; },

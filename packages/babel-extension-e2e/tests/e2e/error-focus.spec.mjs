@@ -47,7 +47,8 @@ for (const mode of ['native', 'tiling']) {
       await expect(question).toBeInViewport();
       await expect(page.getByRole('button', { name: /^Submit/ })).toBeDisabled();
       await page.screenshot({ path: testInfo.outputPath('focused-labeling.png'), fullPage: true });
-      await page.getByRole('button', { name: 'Replay segment', exact: true }).click();
+      // Native toolbar replay (onReplaySegment: seek to the diff segment and play from its start).
+      await page.getByRole('button', { name: 'Jump to edit (Alt+J)', exact: true }).click();
       await expect(page.getByRole('button', { name: 'Pause all tracks', exact: true })).toBeVisible();
       await expect.poll(() => page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks.find(track => track.id === 'speaker-2').currentTime)).toBeGreaterThan(5.5);
       await page.getByRole('button', { name: 'Pause all tracks', exact: true }).click();
@@ -68,7 +69,8 @@ for (const mode of ['native', 'tiling']) {
     await test.step('Native questionnaire state survives removing focus, and native Submit sends the answer unchanged', async () => {
       await page.getByRole('group', { name: QUESTION, exact: true }).getByRole('button', { name: 'Yes', exact: true }).click();
       await page.getByRole('group', { name: 'Did this error change the meaning?', exact: true }).getByRole('button', { name: 'No', exact: true }).click();
-      await page.getByRole('group', { name: 'Human transcript wrong?', exact: true }).getByRole('button', { name: 'No', exact: true }).click();
+      // Native asks the inverse question: "correct? Yes" is humanTranscriptWrong: false.
+      await page.getByRole('group', { name: 'Is the human transcript correct?', exact: true }).getByRole('button', { name: 'Yes', exact: true }).click();
       await expect(page.getByRole('button', { name: /^Submit/ })).toBeDisabled();
       await page.screenshot({ path: testInfo.outputPath('focused-questionnaire.png'), fullPage: true });
       const no = page.getByRole('group', { name: QUESTION, exact: true }).getByRole('button', { name: 'No', exact: true });
