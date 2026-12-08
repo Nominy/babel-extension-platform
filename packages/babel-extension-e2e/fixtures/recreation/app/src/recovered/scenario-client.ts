@@ -94,7 +94,7 @@ export async function requestProcedure<T = unknown>(
 }
 
 // Captured editor calls and their query utilities, not canned procedure responses.
-// Current native 23859 resolves document queries and QA mutation hooks before their handlers run.
+// Current native 34682 resolves document queries and QA mutation hooks before their handlers run.
 // Their descriptors are explicit; invoking an unimplemented scenario procedure
 // still fails through the server's strict dispatcher, never a synthetic success.
 const procedures = [
@@ -157,7 +157,7 @@ type QueryOptions = Omit<UseQueryOptions<unknown, ScenarioApiError>, "queryKey" 
 type MutationOptions = Omit<UseMutationOptions<unknown, ScenarioApiError, unknown>, "mutationKey" | "mutationFn">;
 
 function queryKey(procedure: string, input?: unknown, type: "query" | "any" = "query", skipped = false) {
-  // Captured tRPC 51140: cache entries include type, while query filters omit it; a skipToken input is left out.
+  // Captured tRPC 20756: cache entries include type, while query filters omit it; a skipToken input is left out.
   const path = procedure.split(".");
   if (!input && type === "any") return [path];
   return [path, { ...(input !== undefined && !skipped ? { input } : {}), ...(type === "query" ? { type } : {}) }];
@@ -254,7 +254,7 @@ export function createScenarioAudioTransport(scenario: ScenarioState): ScenarioA
 }
 
 // `nativeSkipToken` reads query-core's skipToken from the editor's own runtime: the editor passes that
-// instance as input when a query has no input yet, and captured tRPC 51140 then disables the query.
+// instance as input when a query has no input yet, and captured tRPC 20756 then disables the query.
 export function createTrpcFacade(queryClient: QueryClient, audio: ScenarioAudioTransport, nativeSkipToken: () => unknown) {
   class ScenarioTrpcClient {
     requestAsPromise(request: { type: "query" | "mutation"; path: string; input: unknown; signal?: AbortSignal }) {

@@ -66,16 +66,17 @@ test('current leadership callback preserves real native active query and side ef
       const Regions = adapter ? adapter.adaptImport({ Z: NativeRegions }).Z : NativeRegions;
       const Wave = adapter ? adapter.adaptImport({ Z: NativeWave }).Z : NativeWave;
       // Fixture glue only. All player/region construction and event dispatch are
-      // native; adaptCallback owns exactly its normal handlers/result boundary.
+      // native. As in Babel's compiled wave creation, ticks reach the handlers through
+      // `e=>n?.onTimeUpdate?.(e)`; adaptCallback owns the track initializer that passes them.
       function createTrack(track, container, handlers) {
+        handlersById[track.id] = handlers; originals.push(handlers.onTimeUpdate);
         const regions = Regions.create();
         const wavesurfer = Wave.create({ container, height: 76, waveColor: '#2680b5', progressColor: '#143e70', backend: 'MediaElement', url: audioURL, plugins: [regions] });
         wavesurfer.on('ready', () => handlers.onReady());
-        wavesurfer.on('timeupdate', time => handlers.onTimeUpdate(time));
+        wavesurfer.on('timeupdate', time=>handlers?.onTimeUpdate?.(time));
         wavesurfer.on('error', error => errors.push(error.message));
         return { wavesurfer: wavesurfer, plugins: { regions: regions } };
       }
-      const create = adapter ? adapter.adaptCallback(createTrack) : createTrack;
       for (const id of trackIDs) {
         const host = document.createElement('div'); host.innerHTML = `<h3>${label}: ${id}</h3>`;
         document.querySelector('#waves').appendChild(host);
@@ -89,12 +90,12 @@ test('current leadership callback preserves real native active query and side ef
           loop: (...args) => effects.push(['loop', ...args.slice(0, 4), args[4] === values.transport.playFromTime])
         };
         const scope = Object.fromEntries(Object.entries(callbackBindings).map(([binding, role]) => [binding, values[role]]));
-        const nativeTime = new Function(...Object.keys(scope), `return (${callbackSource})`)(...Object.values(scope));
         let ready;
         const loaded = new Promise(resolve => { ready = resolve; });
-        const handlers = { onReady: ready, onTimeUpdate: nativeTime };
-        originals.push(nativeTime); handlersById[id] = handlers;
-        const result = create({ id }, host, handlers); registry[id] = result;
+        // Babel's track initializer passes `{ ..., onTimeUpdate: <captured callback> }` to its wave creation.
+        const nativeInit = new Function(...Object.keys(scope), 'createTrack', 'host', 'ready',
+          `return initTrack => createTrack(initTrack, host, { onReady: ready, onTimeUpdate: ${callbackSource} })`)(...Object.values(scope), createTrack, host, ready);
+        const result = (adapter ? adapter.adaptCallback(nativeInit) : nativeInit)({ id }); registry[id] = result;
         await loaded;
         const add = (regionID, start, end) => result.plugins.regions.addRegion({ id: regionID, start, end, drag: false, resize: false, color: '#56a5b333' });
         add('first', 0, 1); add('overlap', 0.5, 1.5); add('next', 1, 2); add('zero', 2, 2);

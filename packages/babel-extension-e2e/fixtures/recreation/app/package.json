@@ -14,8 +14,8 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^0.468.0",
-    "react": "19.2.0",
-    "react-dom": "19.2.0",
+    "react": "19.3.0-canary-278794d7-20261002",
+    "react-dom": "19.3.0-canary-278794d7-20261002",
     "tailwind-merge": "^3.6.0",
     "typescript": "^5.6.3",
     "vite": "^5.4.11",
@@ -30,5 +30,9 @@
     "esbuild": "^0.21.5",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.17"
+  },
+  "overrides": {
+    "react": "$react",
+    "react-dom": "$react-dom"
   }
 }

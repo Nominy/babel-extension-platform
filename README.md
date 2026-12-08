@@ -78,7 +78,7 @@ created IDs or `null`; the transcript handler's Boolean result is a different
 contract. Plain text updates preserve annotation metadata. Warning assertions and
 occurrence-specific signal answers remain distinct native operations; the current
 editor has no word acknowledgement (consensus low-confidence words were removed).
-The pinned recreation uses the 2026-11-25 editor (`23859`) and explicit
+The pinned recreation uses the 2026-12-08 editor (`34682`) and explicit
 current API descriptors; unsupported external requests still fail rather than
 simulating successful native mutations.
 
@@ -176,7 +176,7 @@ The snapshot subtree is byte-pinned with `.gitattributes` (`-text`), so Windows
 has converted bytes, restore the indexed fixture bytes; do not regenerate checksums
 to bless a line-ending-only corruption.
 
-The active fixture is the 2026-11-25 captured editor, module `23859`, with
+The active fixture is the 2026-12-08 captured editor, module `34682`, with
 annotation sections and Slate text editing. All four browser projects use it;
 `--grader` adds the Review Grader cases. Submission checks use genuine local
 audio playback to satisfy the new listening gate. No old-editor fallback exists.
@@ -184,11 +184,12 @@ The recreation registers unchanged factories through the native webpack chunk
 boundary, so Helper's exact-version rendering integration is exercised rather
 than bypassed. Its tRPC facade uses captured native query/mutation key shapes,
 including pending-query identification and prefix-based cache invalidation.
-Babel's build runs React 19.2, so the recreation pins `react`/`react-dom` 19.2.0;
+Babel's build runs React 19.3.0-canary-278794d7-20261002 with React Compiler memo caches, so the recreation pins
+`react`/`react-dom` to that exact canary (an `overrides` entry lets npm accept it for peers declared as `^18 || ^19`);
 `next/navigation`, `next/image` and `next/link` are local host adapters (Next's
 app router is not hosted).
-The current reachable graph contains 726 modules, including captured lazy chunks
-`395`, `1096`, `3027`, `4010`, `6291`, `8703` and `9762`. Only verified complete lazy registrations can resolve;
+The current reachable graph contains 730 modules, including captured lazy chunks
+`1601`, `2061`, `2078`, `4035`, `4360`, `5809` and `5975`. Only verified complete lazy registrations can resolve;
 unknown chunks still fail explicitly. The editor's Docs panel uses
 `project.listProjectDocuments` and `project.getProjectDocument` with native Markdown/media
 rendering. Route coverage mounts this same captured editor at both supported URL shapes;

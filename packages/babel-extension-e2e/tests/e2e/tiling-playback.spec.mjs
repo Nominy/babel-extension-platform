@@ -34,7 +34,7 @@ test('Tiling transitions preserve native input ownership and single-speaker care
   await input.press('Tab');
   await expect.poll(() => page.evaluate(() => window.BabelRuntimeTest.readBabelTranscriptBindings().annotations.find(row => row.id === 'row-1').content))
     .toBe('Transition callback remains current.');
-  await page.locator('button:has(svg.lucide-undo2)').click();
+  await page.locator('button[aria-label="Undo"]').click();
   await expect(input).toHaveValue(originalText);
 
   await page.evaluate(() => window.BabelRuntimeTest.readBabelPlaybackBindings().seekToTime(9.2));

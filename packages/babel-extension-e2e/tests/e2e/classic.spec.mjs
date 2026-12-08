@@ -29,9 +29,9 @@ test('Classic switches only on refresh and preserves native editing, Undo and sa
   await page.keyboard.insertText(EDITED);
   await editor.press('Tab');
   await expect.poll(() => page.evaluate(() => window.__BABEL_E2E__.snapshot().annotations.find(row => row.id === 'row-1').content)).toBe(EDITED);
-  await page.locator('button:has(svg.lucide-undo2)').click();
+  await page.locator('button[aria-label="Undo"]').click();
   await expect(editor).toHaveValue(ORIGINAL);
-  await page.locator('button:has(svg.lucide-redo2)').click();
+  await page.locator('button[aria-label="Redo"]').click();
   await expect(editor).toHaveValue(EDITED);
 
   // Save while the textarea still owns a newer draft: no debounced tail may be

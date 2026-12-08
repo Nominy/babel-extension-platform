@@ -15,7 +15,7 @@ const ORIGINAL = 'Привет, это тестовая запись.';
 const CREATED = 'Созданная синтетическая реплика.';
 const FINAL = 'Проверенный синтетический текст [смех].';
 const classicRow = (page, id) => page.locator(`[data-babel-classic-row][data-annotation-id="${id}"]`);
-const undo = page => page.locator('button:has(svg.lucide-undo2)');
+const undo = page => page.locator('button[aria-label="Undo"]');
 
 async function installReader(page) {
   const bundle = await build({
