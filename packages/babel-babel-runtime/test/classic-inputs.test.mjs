@@ -14,7 +14,7 @@ function fixture() {
   const controller = { editTurn() {}, leaveTurn() {}, selectTurn() {}, seekTurn() {}, updateTime() {},
     updateText() {}, split() {}, remove() {}, toggleWarningAssertion() {} };
   const workbench = { memoizedProps: { reviewActionId: 'task', transcriptionChunkProcessedRecordings: [] },
-    memoizedState: { memoizedState: [controller] }, child: panel };
+    updateQueue: { memoCache: { data: [[controller]], index: 0 } }, child: panel };
   const root = { child: workbench }; root.stateNode = { current: root };
   const document = { querySelectorAll: () => [{ __reactFiber$classic: workbench }] };
   const row = { ownerDocument: document, isConnected: true, getAttribute: name =>

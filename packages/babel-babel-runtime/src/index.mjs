@@ -673,6 +673,26 @@ export function createBabelRowIdentityIndex(documentRef = document) {
   };
 }
 
+// The workbench's editing controller. Since 2026-12-09 the React Compiler owns the workbench, so
+// the controller is a slot of the committed fiber's memo cache rather than a useMemo hook.
+function isEditingController(value) {
+  // Match owned native operations, not callable RPC proxies or private refs.
+  return Boolean(value && typeof value === 'object' && Object.hasOwn(value, 'split') &&
+    typeof value.editTurn === 'function' && typeof value.leaveTurn === 'function' &&
+    typeof value.selectTurn === 'function' && typeof value.seekTurn === 'function' &&
+    typeof value.updateTime === 'function' &&
+    typeof value.updateText === 'function' && typeof value.split === 'function' &&
+    typeof value.remove === 'function' && typeof value.toggleWarningAssertion === 'function');
+}
+
+function readEditingController(editor) {
+  for (const cache of editor.updateQueue?.memoCache?.data ?? []) {
+    if (!Array.isArray(cache)) continue;
+    for (const value of cache) if (isEditingController(value)) return value;
+  }
+  return null;
+}
+
 // Current turn editor: the panel owns persistence/history callbacks while the
 // transcript owns turn editing callbacks. Resolve both from the same committed
 // workbench so filtered/readonly views never substitute stale DOM text.
@@ -681,21 +701,7 @@ export function readBabelTranscriptBindings(documentRef = document) {
   const surfaces = readNativeSurfaces(editor);
   if (!surfaces) return null;
   const { panelFiber, panel, transcript } = surfaces;
-  let controller = null;
-  for (let hook = editor.memoizedState; hook; hook = hook.next) {
-    const state = hook.memoizedState;
-    const value = Array.isArray(state) ? state[0] : state;
-    // Match owned native operations, not callable RPC proxies or private refs.
-    if (value && typeof value === 'object' && Object.hasOwn(value, 'split') &&
-      typeof value.editTurn === 'function' && typeof value.leaveTurn === 'function' &&
-      typeof value.selectTurn === 'function' && typeof value.seekTurn === 'function' &&
-      typeof value.updateTime === 'function' &&
-      typeof value.updateText === 'function' && typeof value.split === 'function' &&
-      typeof value.remove === 'function' && typeof value.toggleWarningAssertion === 'function') {
-      controller = value;
-      break;
-    }
-  }
+  const controller = readEditingController(editor);
   let history = null;
   for (let hook = panelFiber.memoizedState; hook; hook = hook.next) {
     const value = hook.memoizedState;

@@ -22,8 +22,12 @@ test('current leadership callback preserves real native active query and side ef
   const record = capture.member(callback, 'recordTime').parent;
   const leader = capture.one(node => ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'find' && capture.hasMembers(node, 'isPlaying'), callback);
   const table = capture.one(node => ts.isElementAccessExpression(node) && ts.isIdentifier(node.expression) && ts.isIdentifier(node.argumentExpression), leader).expression;
-  const excluded = capture.one(node => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken && ts.isPropertyAccessExpression(node.left) && node.left.name.text === 'id', callback);
-  const exclusion = capture.one(node => ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken && ts.isCallExpression(node.operand) && ts.isIdentifier(node.operand.expression), callback).operand;
+  // The React Compiler hoists the region eligibility predicate (`.filter(uJ)`) to a module function (2026-12-09).
+  const filter = capture.one(node => ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'filter' && node.arguments.length === 1 && ts.isIdentifier(node.arguments[0]), callback);
+  const predicate = capture.one(node => ts.isFunctionDeclaration(node) && node.name?.text === filter.arguments[0].text && node.parameters.length === 1);
+  const predicateSource = predicate.getText(capture.ast);
+  const excluded = capture.one(node => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken && ts.isPropertyAccessExpression(node.left) && node.left.name.text === 'id', predicate);
+  const exclusion = capture.one(node => ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken && ts.isCallExpression(node.operand) && ts.isIdentifier(node.operand.expression), predicate).operand;
   const active = capture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments.length === 2 && ts.isPropertyAccessExpression(node.arguments[0]) && node.arguments[0].name.text === 'id', callback);
   const loop = capture.one(node => ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.arguments.length === 5 && ts.isPropertyAccessExpression(node.arguments[4]) && node.arguments[4].name.text === 'playFromTime', callback);
   const callbackBindings = Object.fromEntries([
@@ -36,7 +40,7 @@ test('current leadership callback preserves real native active query and side ef
   const factories = Object.fromEntries(Object.values(nativeIds).map(id => [id, nativeFactorySource(Number(id))]));
   const bundled = await build({ entryPoints: [`${workspace}/babel-helper-extension-repo/src/content/native-render-wave.ts`], bundle: true, write: false, format: 'iife', globalName: 'WaveQueryProduct', platform: 'browser' });
   await page.addScriptTag({ content: bundled.outputFiles[0].text });
-  await page.evaluate(({ factories, nativeIds, callbackSource, callbackBindings }) => {
+  await page.evaluate(({ factories, nativeIds, callbackSource, predicateSource, callbackBindings }) => {
     document.body.style.cssText = 'font:16px system-ui;background:#fafafa;color:#222;margin:24px';
     document.querySelector('#root').innerHTML = '<h1>Current native active-query browser smoke</h1><p>Real captured WaveSurfer + regions. Controlled observers, not the Split editor UI.</p><button id="run-native-smoke">Run native playback comparison</button><pre id="native-result">Ready</pre><section id="waves"></section>';
     const load = id => {
@@ -92,9 +96,10 @@ test('current leadership callback preserves real native active query and side ef
         const scope = Object.fromEntries(Object.entries(callbackBindings).map(([binding, role]) => [binding, values[role]]));
         let ready;
         const loaded = new Promise(resolve => { ready = resolve; });
-        // Babel's track initializer passes `{ ..., onTimeUpdate: <captured callback> }` to its wave creation.
+        // Babel's track initializer passes `{ ..., onTimeUpdate: <captured callback> }` to its wave creation;
+        // the captured module-level eligibility predicate shares the callback's free bindings.
         const nativeInit = new Function(...Object.keys(scope), 'createTrack', 'host', 'ready',
-          `return initTrack => createTrack(initTrack, host, { onReady: ready, onTimeUpdate: ${callbackSource} })`)(...Object.values(scope), createTrack, host, ready);
+          `${predicateSource}\nreturn initTrack => createTrack(initTrack, host, { onReady: ready, onTimeUpdate: ${callbackSource} })`)(...Object.values(scope), createTrack, host, ready);
         const result = (adapter ? adapter.adaptCallback(nativeInit) : nativeInit)({ id }); registry[id] = result;
         await loaded;
         const add = (regionID, start, end) => result.plugins.regions.addRegion({ id: regionID, start, end, drag: false, resize: false, color: '#56a5b333' });
@@ -147,7 +152,7 @@ test('current leadership callback preserves real native active query and side ef
       }
     }, { once: true });
     window.disposeNativeWaveSmoke = () => { adapters.release(); for (const world of worlds) for (const track of world.trackIDs) world.registry[track].wavesurfer.destroy(); URL.revokeObjectURL(audioURL); };
-  }, { factories, nativeIds, callbackSource, callbackBindings });
+  }, { factories, nativeIds, callbackSource, predicateSource, callbackBindings });
   let evidence;
   try {
     await test.step('real media, region queries, leadership and callback side effects', async () => {
@@ -184,7 +189,7 @@ test('current leadership callback preserves real native active query and side ef
     await testInfo.attach('current-native-active-query', { path: screenshot, contentType: 'image/png' });
     evidence ||= await page.evaluate(() => window.nativeWaveEvidence || { state: 'incomplete' });
     const artifact = testInfo.outputPath('current-native-active-query.json');
-    await writeFile(artifact, JSON.stringify({ ...evidence, editorModuleId: nativeEditorModuleId, callbackSHA256: createHash('sha256').update(callbackSource).digest('hex'), factorySHA256: Object.fromEntries(Object.entries(factories).map(([id, source]) => [id, createHash('sha256').update(source).digest('hex')])), limitations: ['Controlled native track-construction glue and side-effect observers, not the complete current React hook or Split UI.', 'Real HTMLAudioElement, captured player and regions execute in provisioned isolated Chromium; no borrowed page or transcript mutation.', 'Product adapter is bundled from current source; unpacked-extension injection and live feature acceptance are not covered.'] }, null, 2));
+    await writeFile(artifact, JSON.stringify({ ...evidence, editorModuleId: nativeEditorModuleId, callbackSHA256: createHash('sha256').update(callbackSource).digest('hex'), predicateSHA256: createHash('sha256').update(predicateSource).digest('hex'), factorySHA256: Object.fromEntries(Object.entries(factories).map(([id, source]) => [id, createHash('sha256').update(source).digest('hex')])), limitations: ['Controlled native track-construction glue and side-effect observers, not the complete current React hook or Split UI.', 'Real HTMLAudioElement, captured player and regions execute in provisioned isolated Chromium; no borrowed page or transcript mutation.', 'Product adapter is bundled from current source; unpacked-extension injection and live feature acceptance are not covered.'] }, null, 2));
     await testInfo.attach('current-native-active-query-evidence', { path: artifact, contentType: 'application/json' });
     await page.evaluate(() => window.disposeNativeWaveSmoke());
   }

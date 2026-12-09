@@ -78,7 +78,7 @@ created IDs or `null`; the transcript handler's Boolean result is a different
 contract. Plain text updates preserve annotation metadata. Warning assertions and
 occurrence-specific signal answers remain distinct native operations; the current
 editor has no word acknowledgement (consensus low-confidence words were removed).
-The pinned recreation uses the 2026-12-08 editor (`34682`) and explicit
+The pinned recreation uses the 2026-12-09 editor (`72850`) and explicit
 current API descriptors; unsupported external requests still fail rather than
 simulating successful native mutations.
 
@@ -176,7 +176,7 @@ The snapshot subtree is byte-pinned with `.gitattributes` (`-text`), so Windows
 has converted bytes, restore the indexed fixture bytes; do not regenerate checksums
 to bless a line-ending-only corruption.
 
-The active fixture is the 2026-12-08 captured editor, module `34682`, with
+The active fixture is the 2026-12-09 captured editor, module `72850`, with
 annotation sections and Slate text editing. All four browser projects use it;
 `--grader` adds the Review Grader cases. Submission checks use genuine local
 audio playback to satisfy the new listening gate. No old-editor fallback exists.

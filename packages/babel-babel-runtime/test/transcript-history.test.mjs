@@ -62,15 +62,16 @@ test('current native controller needs operations, not a private annotations ref'
     updateTime() {}, updateText() {}, split() {}, remove() {}, toggleWarningAssertion() {},
   };
   const rpc = new Proxy({}, { get: () => () => { throw new Error('Not a native controller'); } });
-  fixture.workbench.memoizedState = { memoizedState: [rpc, []],
-    next: { memoizedState: [controller, []] } };
+  // The compiled workbench keeps the controller after its dependencies in one memo cache.
+  const workbenchCache = cache => ({ memoCache: { data: [cache], index: 0 } });
+  fixture.workbench.updateQueue = workbenchCache([rpc, controller.split, controller]);
   assert.equal(readBabelTranscriptBindings(fixture.document).controller, controller);
   const replacement = { ...controller, split() {} };
-  const current = { ...fixture.workbench, memoizedState: { memoizedState: [replacement, []] } };
+  const current = { ...fixture.workbench, updateQueue: workbenchCache([replacement.split, replacement]) };
   fixture.root.child = current;
   assert.equal(readBabelTranscriptBindings(fixture.document).controller, replacement,
     'a committed replacement must not reuse the previous controller');
-  current.memoizedState.memoizedState = [{ ...replacement, split: null }, []];
+  current.updateQueue.memoCache.data[0] = [{ ...replacement, split: null }];
   assert.equal(readBabelTranscriptBindings(fixture.document).controller, null);
 });
 
