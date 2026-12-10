@@ -11,6 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { buildExtensions, linkDependencies, packageDir, productDir, productRequire, requirePath, runNode } from './build.mjs';
 import { assertModes, providerEndpoint } from './providers.mjs';
+import { materializeRecreationSnapshot, recreationAvailable, recreationMissingReason } from './recreation-snapshot.mjs';
 
 const help = `Babel native editor + actual extension browser E2E (isolated profiles only)
 
@@ -37,6 +38,7 @@ Usage: npm run e2e -- [runner options] [Playwright test filters/options]
 Install dependencies: npm ci --ignore-scripts
 Install pinned browser explicitly: npm run e2e:install:browser
 Install snapshot runtime explicitly: npm run e2e:install:recreation
+Browser specs skip when the local capture is absent (see README: Local-only data).
 Also run npm ci --ignore-scripts in each of the three extension repositories.
 No implicit browser/dependency/model provisioning, version bump or publish occurs during e2e.
 Browser egress is loopback-only, including service workers and offscreen pages.
@@ -481,6 +483,10 @@ async function run(args = process.argv.slice(2)) {
   const modeEnvironment = { BABEL_E2E_MODE_OPTIONS: JSON.stringify({ ai: options.ai, browserModels: options.browserModels, nano: options.nano, speechFixtures: Boolean(options.speechFixtures), grader: Boolean(options.grader) }) };
   if (capabilityTags.length) console.log(`Babel E2E local engine serves only Gold's Remote GPU (shared E2E passthrough). Selected capability union: ${capabilityTags.join(' | ')}. User file/grep filters intersect this scope; no text-provider fallback.`);
   if (options.list) return playwright(playwrightArgs, modeEnvironment);
+  if (!recreationAvailable()) {
+    console.log(`Babel E2E: ${recreationMissingReason}`);
+    return playwright(playwrightArgs, modeEnvironment);
+  }
   if (capabilityTags.length && await playwright([...playwrightArgs, '--list'], modeEnvironment) !== 0) {
     throw new Error(`No runnable tests or discovery failed for ${capabilityTags.join(' | ')} intersected with the supplied filters. See discovery output above.`);
   }
@@ -491,7 +497,6 @@ async function run(args = process.argv.slice(2)) {
   let api, vite;
   let code = 1;
   try {
-    const { materializeRecreationSnapshot } = await import('./recreation-snapshot.mjs');
     const app = await materializeRecreationSnapshot({ destinationDir: path.join(work, 'recreation') });
     await linkDependencies(path.join(packageDir, 'fixtures/recreation/app/node_modules'), path.join(app.directory, 'node_modules'));
     const nanoCapability = options.nano === 'real' ? await assertNanoAvailable(options, work) : undefined;

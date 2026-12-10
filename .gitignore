@@ -1,3 +1,9 @@
 node_modules/
 *.tgz
 packages/*/.npm-cache/
+
+/packages/babel-extension-e2e/fixtures/recreation/app/src/recovered/generated/
+/packages/babel-extension-e2e/fixtures/recreation/app/dist/
+/packages/babel-extension-e2e/fixtures/recreation/manifest.json
+/packages/babel-extension-e2e/fixtures/recreation/manifest.sha256
+/packages/babel-extension-e2e/fixtures/recreation/.recreation-stage-*/

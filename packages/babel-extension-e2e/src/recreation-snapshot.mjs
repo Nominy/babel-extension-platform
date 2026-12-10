@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { builtinModules, createRequire } from 'node:module';
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +7,8 @@ import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 
 
 const packageDir = fileURLToPath(new URL('../', import.meta.url));
 const defaultSnapshotDir = resolve(packageDir, 'fixtures/recreation');
-const defaultSourceDir = resolve(packageDir, '../../../../tools/babel-editor-rebuild/app');
+const capturePrefix = 'src/recovered/generated/';
+const captureEntry = `${capturePrefix}moduleSources.ts`;
 const schemaVersion = 1;
 const roots = ['package.json', 'package-lock.json', 'index.html', 'vite.config.ts', 'tsconfig.json', 'tailwind.config.js', 'postcss.config.js', 'src/main.tsx', 'src/recovered/generated/adapterMapping.json'];
 const codeExtensions = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs'];
@@ -14,6 +16,15 @@ const forbidden = /(?:^|\/)(?:node_modules|\.git|exports|fixture|fixtures|artifa
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 const overlaps = (left, right) => left === right || left.startsWith(`${right}${sep}`) || right.startsWith(`${left}${sep}`);
+
+export const recreationMissingReason = 'Local Babel recreation capture is missing. See the platform README: Local-only data.';
+
+/** Cheap presence check; materialization still validates every input. */
+export function recreationAvailable(snapshotDir = defaultSnapshotDir) {
+  return existsSync(resolve(snapshotDir, 'app', captureEntry))
+    && existsSync(resolve(snapshotDir, 'manifest.json'))
+    && existsSync(resolve(snapshotDir, 'manifest.sha256'));
+}
 
 function safePath(path) {
   if (typeof path !== 'string' || !path || isAbsolute(path) || path.includes('\\') || path.includes(':') || path.split('/').some((part) => !part || part === '.' || part === '..') || forbidden.test(path)) {
@@ -131,11 +142,11 @@ function assetReferences(path, text, postcss, valueParser) {
   });
 }
 
-/** Generate only after the recreation mutation barrier. Never reads browser state or task/audio fixtures. */
-async function refreshRecreationSnapshot({ sourceDir = defaultSourceDir, snapshotDir = defaultSnapshotDir, provenancePath = 'src/recovered/generated/moduleManifest.json' } = {}) {
-  const source = resolve(sourceDir);
+/** Re-seal the current local fixture after its capture and tracked scaffold are ready. */
+async function refreshRecreationSnapshot({ snapshotDir = defaultSnapshotDir, provenancePath = `${capturePrefix}moduleManifest.json` } = {}) {
   const target = resolve(snapshotDir);
-  if (overlaps(source, target)) throw new Error('Snapshot and source directories must not overlap.');
+  const source = resolve(target, 'app');
+  if (!existsSync(resolve(source, captureEntry))) throw new Error(recreationMissingReason);
   const pkg = JSON.parse(await regularFile(source, 'package.json'));
   const lock = JSON.parse(await regularFile(source, 'package-lock.json'));
   validateDependencies(pkg, lock);
@@ -170,9 +181,7 @@ async function refreshRecreationSnapshot({ sourceDir = defaultSourceDir, snapsho
   for (const [path, expectedHash] of sourceHashes) {
     if (hash(await regularFile(source, path)) !== expectedHash) throw new Error(`Recreation changed during snapshot generation: ${path}. Refresh only after the mutation barrier.`);
   }
-  // CI consumes already-generated native code: no hooks may reach the ignored tools tree.
-  pkg.scripts = { dev: 'vite --host 127.0.0.1', build: 'tsc --noEmit && vite build', preview: 'vite preview --host 127.0.0.1' };
-  files.set('package.json', Buffer.from(json(pkg)));
+  if (!files.has(captureEntry)) throw new Error('The local capture entry is not reachable from the recreation app.');
   const entries = [...files].sort(([left], [right]) => left.localeCompare(right, 'en')).map(([path, bytes]) => ({ path, bytes: bytes.length, sha256: hash(bytes), sourceSha256: sourceHashes.get(path) }));
   const manifest = {
     schemaVersion,
@@ -180,45 +189,22 @@ async function refreshRecreationSnapshot({ sourceDir = defaultSourceDir, snapsho
     snapshotVersion: hash(json(entries)),
     provenance,
     provenancePath,
-    source: 'tools/babel-editor-rebuild/app',
+    source: 'app',
     policy: 'Authorized recovered static code only; synthetic tasks and audio supplied by the scenario server. No credentials, browser storage, probes, task exports, conversation audio, or node_modules.',
-    transforms: { 'package.json': 'Retain locked dependencies; replace development-only scripts with standalone Vite scripts.' },
     files: entries,
   };
-  await mkdir(dirname(target), { recursive: true });
-  const stage = await mkdtemp(resolve(dirname(target), '.recreation-stage-'));
-  let backup;
+  const stage = await mkdtemp(resolve(target, '.recreation-stage-'));
   try {
-    for (const [path, bytes] of files) {
-      await mkdir(dirname(resolve(stage, 'app', path)), { recursive: true });
-      await writeFile(resolve(stage, 'app', path), bytes);
-    }
+    const manifestPath = resolve(stage, 'manifest.json');
+    const checksumPath = resolve(stage, 'manifest.sha256');
     const manifestText = json(manifest);
-    await writeFile(resolve(stage, 'manifest.json'), manifestText);
-    await writeFile(resolve(stage, 'manifest.sha256'), `${hash(manifestText)}  manifest.json\n`);
-    try {
-      const previous = JSON.parse(await readFile(resolve(target, 'manifest.json'), 'utf8'));
-      if (previous.schemaVersion !== schemaVersion || previous.private !== true) throw new Error('Refusing to replace an unrecognized snapshot directory.');
-      backup = `${stage}-previous`;
-      await rename(target, backup);
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-      try {
-        if ((await readdir(target)).length) throw new Error('Refusing to replace a nonempty directory without a snapshot manifest.');
-        await rm(target, { recursive: true });
-      } catch (missing) {
-        if (missing.code !== 'ENOENT') throw missing;
-      }
-    }
-    await rename(stage, target);
-    if (backup) await rm(backup, { recursive: true });
+    await writeFile(manifestPath, manifestText);
+    await writeFile(checksumPath, `${hash(manifestText)}  manifest.json\n`);
+    await rename(manifestPath, resolve(target, 'manifest.json'));
+    await rename(checksumPath, resolve(target, 'manifest.sha256'));
     return { directory: target, manifest };
-  } catch (error) {
+  } finally {
     await rm(stage, { recursive: true, force: true });
-    if (backup) {
-      try { await rename(backup, target); } catch (restoreError) { error.message += `; previous snapshot retained at ${backup}: ${restoreError.message}`; }
-    }
-    throw error;
   }
 }
 
@@ -228,6 +214,8 @@ export async function materializeRecreationSnapshot({ destinationDir, snapshotDi
   const source = resolve(snapshotDir);
   const destination = resolve(destinationDir);
   if (overlaps(source, destination)) throw new Error('Materialization destination must not overlap the snapshot.');
+  if (!recreationAvailable(source)) throw new Error(recreationMissingReason);
+  const app = resolve(source, 'app');
   const manifestBytes = await regularFile(source, 'manifest.json');
   const checksum = (await regularFile(source, 'manifest.sha256')).toString('utf8');
   if (checksum !== `${hash(manifestBytes)}  manifest.json\n`) throw new Error('Recreation snapshot manifest checksum mismatch.');
@@ -237,7 +225,12 @@ export async function materializeRecreationSnapshot({ destinationDir, snapshotDi
   for (const entry of manifest.files) {
     safePath(entry.path);
     if (verified.has(entry.path)) throw new Error(`Duplicate snapshot input: ${entry.path}`);
-    const bytes = await regularFile(resolve(source, 'app'), entry.path);
+    const bytes = await regularFile(app, entry.path).catch(error => {
+      if (error.code === 'ENOENT' && entry.path.startsWith(capturePrefix)) {
+        throw new Error(`${recreationMissingReason} Missing input: ${entry.path}`, { cause: error });
+      }
+      throw error;
+    });
     if (entry.bytes !== bytes.length || entry.sha256 !== hash(bytes)) throw new Error(`Recreation snapshot checksum mismatch: ${entry.path}`);
     verified.set(entry.path, bytes);
   }
@@ -260,13 +253,13 @@ export async function materializeRecreationSnapshot({ destinationDir, snapshotDi
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   const options = {};
-  const names = { 'source-dir': 'sourceDir', 'snapshot-dir': 'snapshotDir', 'destination-dir': 'destinationDir', 'provenance-path': 'provenancePath' };
+  const names = { 'snapshot-dir': 'snapshotDir', 'destination-dir': 'destinationDir', 'provenance-path': 'provenancePath' };
   for (const arg of args) {
     const match = /^--([^=]+)=(.+)$/.exec(arg);
     if (!match || !names[match[1]]) throw new Error(`Unknown snapshot option: ${arg}`);
     options[names[match[1]]] = match[2];
   }
-  if (command !== 'refresh' && command !== 'materialize') throw new Error('Usage: recreation-snapshot.mjs refresh [--source-dir=...] [--snapshot-dir=...] | materialize --destination-dir=... [--snapshot-dir=...]');
+  if (command !== 'refresh' && command !== 'materialize') throw new Error('Usage: recreation-snapshot.mjs refresh [--snapshot-dir=...] | materialize --destination-dir=... [--snapshot-dir=...]');
   const result = await (command === 'refresh' ? refreshRecreationSnapshot(options) : materializeRecreationSnapshot(options));
   console.log(JSON.stringify({ directory: result.directory, snapshotVersion: result.manifest.snapshotVersion, files: result.manifest.files.length }));
 }

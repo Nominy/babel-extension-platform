@@ -222,26 +222,27 @@ test('DP tolerates independent omissions and ASR insertions without requiring co
 });
 
 test('deletions and insertions keep their precise difference inside the shared padded window', () => {
-  const h = 'начало не буду меняться и подстраиваться и у нас с ней было потом';
-  const m = 'не буду меняться подстраиваться и у нас было потом';
-  const at = m.indexOf('подстраиваться');
-  const diff = makeDiff(h, [h.indexOf(' и подстраиваться') + 1, h.indexOf(' и подстраиваться') + 2], m, [at, at]);
-  const result = alignErrorDiffContext(diff, words('буду меняться подстраиваться и у нас было'), clip);
+  const h = 'утром не буду красить и лакировать и на столе картон лежал рядом';
+  const m = 'не буду красить лакировать и на столе лежал рядом';
+  const at = m.indexOf('лакировать');
+  const added = h.indexOf(' и лакировать') + 1;
+  const diff = makeDiff(h, [added, added + 1], m, [at, at]);
+  const result = alignErrorDiffContext(diff, words('буду красить лакировать и на столе лежал'), clip);
   assert.deepEqual(timing(result), {
     diffStartSeconds: 101.5, diffEndSeconds: 102, contextStartSeconds: 100, contextEndSeconds: 105.5
   });
   const cropped = cropAlignedErrorDiffContext(diff, result);
-  assert.equal(cropped.humanNormalizedText, '… буду меняться и подстраиваться и у нас …');
-  assert.equal(cropped.machineNormalizedText, '… буду меняться подстраиваться и у нас …');
+  assert.equal(cropped.humanNormalizedText, '… буду красить и лакировать и на столе …');
+  assert.equal(cropped.machineNormalizedText, '… буду красить лакировать и на столе …');
   assert.equal(selected(cropped), 'и');
   assert.equal(selected(cropped, 'machine'), '');
-  assert.equal(result.asrText, 'буду меняться подстраиваться и у нас');
+  assert.equal(result.asrText, 'буду красить лакировать и на столе');
   assert.equal(cropped.humanRawText, diff.humanRawText);
-  const spoken = alignErrorDiffContext(diff, words('буду меняться и подстраиваться'), clip);
+  const spoken = alignErrorDiffContext(diff, words('буду красить и лакировать'), clip);
   assert.equal(spoken.diffStartSeconds, 102);
   assert.equal(spoken.diffEndSeconds, 102.5);
   const reversed = makeDiff(m, [at, at], h, [diff.humanNormalizedSpanStart, diff.humanNormalizedSpanEnd]);
-  assert.equal(alignErrorDiffContext(reversed, words('буду меняться и подстраиваться'), clip).diffStartSeconds, 102);
+  assert.equal(alignErrorDiffContext(reversed, words('буду красить и лакировать'), clip).diffStartSeconds, 102);
 });
 
 test('padding adds exactly three available words outside the resolved common container', () => {

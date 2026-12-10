@@ -78,9 +78,8 @@ created IDs or `null`; the transcript handler's Boolean result is a different
 contract. Plain text updates preserve annotation metadata. Warning assertions and
 occurrence-specific signal answers remain distinct native operations; the current
 editor has no word acknowledgement (consensus low-confidence words were removed).
-The pinned recreation uses the 2026-12-09 editor (`72850`) and explicit
-current API descriptors; unsupported external requests still fail rather than
-simulating successful native mutations.
+The recreation uses explicit API descriptors; unsupported external requests
+fail rather than simulating successful native mutations.
 
 
 The native-only `shared session and playback hot-path measurement` browser test
@@ -94,7 +93,8 @@ npm run e2e -- native.spec.mjs --project=chromium-native --grep="shared session 
 
 ## Browser checks
 
-Install dependencies in Helper, Gold Drafting, and Review Helper before running:
+Browser checks need the [local recreation capture](#local-only-data). Install
+dependencies in Helper, Gold Drafting, and Review Helper before running:
 
 ```sh
 npm --prefix ../../babel-helper-extension-repo ci --ignore-scripts
@@ -169,17 +169,33 @@ speakers beyond 2 get one turn at 10.5–11.5 s. Other counts fail the reset.
 `audio.laneCount` independently limits how many of those tracks serve audio
 (default: all), for partial-audio cases.
 
-Normal runs use pinned recreation data, not a local capture checkout. After intentionally updating the recovered source, run `npm run snapshot:refresh --workspace @nominy/babel-extension-e2e`, then `npm run e2e:install:recreation`.
+### Local-only data
 
-The snapshot subtree is byte-pinned with `.gitattributes` (`-text`), so Windows
-`core.autocrlf` cannot rewrite its checksummed inputs. If an older checkout already
-has converted bytes, restore the indexed fixture bytes; do not regenerate checksums
-to bless a line-ending-only corruption.
+Under `packages/babel-extension-e2e/fixtures/recreation/`, keep these files local:
 
-The active fixture is the 2026-12-09 captured editor, module `72850`, with
-annotation sections and Slate text editing. All four browser projects use it;
-`--grader` adds the Review Grader cases. Submission checks use genuine local
-audio playback to satisfy the new listening gate. No old-editor fallback exists.
+- `app/src/recovered/generated/` contains the authorized editor capture:
+  webpack factories, adapter mapping and provenance, styles, fonts and worklet.
+- `manifest.json` and `manifest.sha256` describe and verify the snapshot.
+
+Restore those paths from a matching private fixture. The owner's workspace
+capture script (`.runs/editor-update-20261209/refresh-fixture.mjs` for this
+capture) refreshes the generated assets from the owner's capture files. Run
+`npm run e2e:install:recreation`, then
+`npm run snapshot:refresh --workspace @nominy/babel-extension-e2e` to rebuild
+the local manifests against the current scaffold. Refresh also re-seals a
+restored capture after a deliberate scaffold change. It does not fetch files.
+The scaffold is byte-pinned by `.gitattributes`; do not re-seal just to bless
+unintended line-ending conversions.
+
+Without this data the browser projects report Playwright skips, app build and
+launch report the missing capture, and workspace unit tests still run. There is
+no fallback editor. Consumers can check `moduleSources.ts` at the path above or
+call `recreationAvailable()` from `@nominy/babel-extension-e2e/recreation-snapshot`.
+The Gold host integration additionally needs the installed sibling Gold Drafting
+checkout; it skips in a standalone checkout.
+
+All four browser projects use the capture; `--grader` adds Review Grader cases.
+Submission checks use genuine local audio to satisfy the listening gate.
 The recreation registers unchanged factories through the native webpack chunk
 boundary, so Helper's exact-version rendering integration is exercised rather
 than bypassed. Its tRPC facade uses captured native query/mutation key shapes,
@@ -188,15 +204,12 @@ Babel's build runs React 19.3.0-canary-278794d7-20261002 with React Compiler mem
 `react`/`react-dom` to that exact canary (an `overrides` entry lets npm accept it for peers declared as `^18 || ^19`);
 `next/navigation`, `next/image` and `next/link` are local host adapters (Next's
 app router is not hosted).
-The current reachable graph contains 730 modules, including captured lazy chunks
-`1601`, `2061`, `2078`, `4035`, `4360`, `5809` and `5975`. Only verified complete lazy registrations can resolve;
+Only verified complete lazy registrations can resolve;
 unknown chunks still fail explicitly. The editor's Docs panel uses
 `project.listProjectDocuments` and `project.getProjectDocument` with native Markdown/media
 rendering. Route coverage mounts this same captured editor at both supported URL shapes;
 it does not claim to reproduce an unobserved account-specific editor variant.
-The previous rebuild and pre-migration tests are privately archived at
-`tools/babel-editor-rebuild/exports/2026-09-05-rebuild-archive.tar.gz` in the
-development checkout. Production adapters use current native turn/Slate bindings;
+Production adapters use native turn/Slate bindings;
 the suites retain persistence, undo, readonly and stale-task assertions.
 The native-only draft-first hydration regression remains visible; Helper and
 Review independently acquire the shared hydration gate to protect their users.

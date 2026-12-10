@@ -1,7 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { assertLocalCapture } from "./check-capture.mjs";
 
 export default defineConfig(({ command }) => {
+  assertLocalCapture();
   const apiURL = process.env.BABEL_E2E_API_URL;
   if (command === "serve" && !apiURL) {
     throw new Error("BABEL_E2E_API_URL is required. Start the local @nominy/babel-extension-e2e scenario server before running the recreation; live Babel APIs are never used.");

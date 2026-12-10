@@ -4,6 +4,7 @@ import path from 'node:path';
 import { NODE_ONLY_PATHS, assertIsolatedMutedBrowser, cancelNativeExtensionPermission, startNetworkFence, withDeadline } from './runner.mjs';
 import { PLACEHOLDER_MODEL, browserModelInitScript } from './providers.mjs';
 import { BROWSER_MODEL_BASE_PATH } from './scenarios.mjs';
+import { recreationAvailable, recreationMissingReason } from './recreation-snapshot.mjs';
 
 const storageKeys = { helper: 'settings', gold: 'babel_gold_drafting_settings', review: 'babel.review.settings.v1' };
 const nativeDialogProfiles = new WeakMap();
@@ -128,6 +129,10 @@ export const test = base.extend({
   reviewFlavor: ['dev', { option: true }],
   nativePermissionDialogs: [false, { option: true }],
   visibleScrollbars: [false, { option: true }],
+  _recreation: [async ({}, use, testInfo) => {
+    testInfo.skip(!recreationAvailable(), recreationMissingReason);
+    await use();
+  }, { auto: true }],
   _run: async ({}, use) => use(await runConfiguration()),
   _artifacts: async ({ _run, extensions, reviewFlavor }, use) => use(selectedExtensions(_run, extensions, reviewFlavor)),
   _diagnostics: async ({}, use) => use([]),

@@ -10,11 +10,13 @@ const GUIDE = '# Synthetic error-labeling policy\n## 1. Highlighted error\nJudge
 // Native 23859 asks the inverse question (value = !humanTranscriptWrong): "Yes" means humanTranscriptWrong: false.
 const HUMAN = 'Is the human transcript correct?';
 const initialFill = page => page.getByRole('button', { name: 'Initial fill', exact: true });
-const prefix = 'сначала мы решили обсудить новый фильм после вечера потом он сказал что этот актёр всегда был'.split(' ');
-const suffix = 'из-за своих проблем но при этом очень хорошо сыграл роль и нам всем понравилась эта история'.split(' ');
-const human = [...prefix, 'недовольный', ...suffix].join(' ');
-const machine = [...prefix, 'недовольны', ...suffix].join(' ');
-const speech = ['что', 'этот', 'актёр', 'всегда', 'был', 'недовольный', 'из-за', 'своих', 'проблем', 'но', 'при'];
+const prefix = 'сначала мы решили собрать игрушечный самолёт после уроков потом она сказала что этот картон всегда был'.split(' ');
+const suffix = 'из-за школьной краски но при этом легко сгибался в руках и нам всем понравилась эта поделка'.split(' ');
+const humanWord = 'фиолетовым';
+const machineWord = 'фиолетовый';
+const human = [...prefix, humanWord, ...suffix].join(' ');
+const machine = [...prefix, machineWord, ...suffix].join(' ');
+const speech = [...prefix.slice(-5), humanWord, ...suffix.slice(0, 5)];
 const words = speech.map((word, index) => ({ word, start: 0.3 + index * 0.55, end: 0.7 + index * 0.55 }));
 const MODEL_STATUS = '[data-role="local-model-status"]';
 
@@ -67,8 +69,8 @@ async function loadError(page, babel, id, change = {}) {
     project: { category: 'error-categorization', language: 'ru' },
     projectStyleGuide: { content: GUIDE, version: 2 },
     action: { annotations, transcriptionError: { id, errorId: id, source: 'real', segmentId: 'row-1', language: 'ru', diffType: 'substitution',
-      humanNormalizedText: human, humanNormalizedSpanStart: human.indexOf('недовольный'), humanNormalizedSpanEnd: human.indexOf('недовольный') + 11,
-      machineNormalizedText: machine, machineNormalizedSpanStart: machine.indexOf('недовольны'), machineNormalizedSpanEnd: machine.indexOf('недовольны') + 10,
+      humanNormalizedText: human, humanNormalizedSpanStart: human.indexOf(humanWord), humanNormalizedSpanEnd: human.indexOf(humanWord) + humanWord.length,
+      machineNormalizedText: machine, machineNormalizedSpanStart: machine.indexOf(machineWord), machineNormalizedSpanEnd: machine.indexOf(machineWord) + machineWord.length,
       ...change, priorLabels: [], submittedLabel: null } },
     controls: { procedures: { [LABEL]: { response: { success: true } } }, routes: { '/audio/speaker-2.wav': { delayMs: 250 } } }
   });
@@ -117,10 +119,10 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     const excerpts = await page.locator('[data-annotation-id="row-1"] dd').allTextContents();
     expect(excerpts).toHaveLength(2);
     expect(excerpts.map(excerpt => excerpt.replaceAll('…', '').trim())).toEqual([
-      'этот актёр всегда был недовольный из-за своих проблем но',
-      'этот актёр всегда был недовольны из-за своих проблем но'
+      'этот картон всегда был фиолетовым из-за школьной краски но',
+      'этот картон всегда был фиолетовый из-за школьной краски но'
     ]);
-    await expect(page.locator('[data-annotation-id="row-1"] mark')).toHaveText(['недовольный', 'недовольны']);
+    await expect(page.locator('[data-annotation-id="row-1"] mark')).toHaveText([humanWord, machineWord]);
     const alignment = await page.evaluate(() => JSON.parse(document.documentElement.getAttribute('data-babel-error-task-state')).alignment);
     expect(alignment.diffStartSeconds).toBeGreaterThan(3);
     expect(alignment.diffEndSeconds - alignment.diffStartSeconds).toBeCloseTo(0.4, 5);
@@ -155,9 +157,9 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
     expect(JSON.stringify(body)).not.toContain('Keep my manual');
     expect(body.state.some(part => typeof part === 'string' && part.includes(GUIDE))).toBe(true);
     const promptContext = body.state.find(part => part?.selectedComparison);
-    expect(promptContext.selectedComparison.human).toBe('недовольный');
-    expect(promptContext.selectedComparison.machine).toBe('недовольны');
-    expect(promptContext.asrTranscript).toBe('этот актёр всегда был недовольный из-за своих проблем но');
+    expect(promptContext.selectedComparison.human).toBe(humanWord);
+    expect(promptContext.selectedComparison.machine).toBe(machineWord);
+    expect(promptContext.asrTranscript).toBe('этот картон всегда был фиолетовым из-за школьной краски но');
     const clip = body.state.find(part => part?.type === 'input_audio');
     expect(wavDuration(clip.input_audio.data)).toBeLessThanOrEqual(firstAlign[0].durationSeconds);
     expect(wavDuration(clip.input_audio.data)).toBeLessThanOrEqual(10);
@@ -201,15 +203,15 @@ test('error-task Gold Draft crops, solos, aligns real word boundaries and fills 
 });
 
 test('error-task deletion shares three-word-padded text, model audio, playback and loop boundaries', async ({ page, context, babel }, testInfo) => {
-  const h = 'до старта я не буду меняться и подстраиваться и потом продолжу обсуждение сегодня';
-  const at = h.indexOf(' и подстраиваться') + 1;
+  const h = 'до обеда я не буду красить и лакировать и потом уберу кисти сегодня';
+  const at = h.indexOf(' и лакировать') + 1;
   const m = h.slice(0, at) + h.slice(at + 2);
   const requests = { draft: [], unexpected: [] };
-  const before = ['до', 'старта', 'я', 'не', 'буду'].map((word, index) =>
+  const before = ['до', 'обеда', 'я', 'не', 'буду'].map((word, index) =>
     ({ word, start: 0.1 + index * 0.35, end: 0.3 + index * 0.35 }));
   const containing = [
-    { word: 'буду', start: 0.2, end: 0.45 }, { word: 'меняться', start: 0.7, end: 1.1 },
-    { word: 'подстраиваться', start: 1.4, end: 1.8 }, { word: 'и', start: 2, end: 2.15 },
+    { word: 'буду', start: 0.2, end: 0.45 }, { word: 'красить', start: 0.7, end: 1.1 },
+    { word: 'лакировать', start: 1.4, end: 1.8 }, { word: 'и', start: 2, end: 2.15 },
     { word: 'потом', start: 2.3, end: 2.6 }
   ];
   await context.route('https://openrouter.ai/**', async route => {
@@ -233,10 +235,10 @@ test('error-task deletion shares three-word-padded text, model audio, playback a
   for (const call of align) expect(call.durationSeconds).toBeLessThanOrEqual(10);
   const alignment = await page.evaluate(() => JSON.parse(document.documentElement.getAttribute('data-babel-error-task-state')).alignment);
   expect(alignment.contextEndSeconds - alignment.contextStartSeconds).toBeCloseTo(2.4, 5);
-  expect(alignment.asrText).toBe('буду меняться подстраиваться и потом');
+  expect(alignment.asrText).toBe('буду красить лакировать и потом');
   const excerpts = await page.locator('[data-annotation-id="row-1"] dd').allTextContents();
   expect(excerpts.map(text => text.replaceAll('…', '').replaceAll('∅', '').trim())).toEqual([
-    'буду меняться и подстраиваться и потом', 'буду меняться подстраиваться и потом'
+    'буду красить и лакировать и потом', 'буду красить лакировать и потом'
   ]);
   await expect.poll(() => page.evaluate(() => window.__BABEL_E2E__.snapshot().audio.tracks[0].currentTime)).toBeCloseTo(alignment.contextStartSeconds, 2);
   await expect(page.locator('[data-handle="start"]')).toBeVisible();
@@ -264,8 +266,8 @@ test('error-task deletion shares three-word-padded text, model audio, playback a
   expect(requests.draft).toHaveLength(1);
   const body = requests.draft[0], prompt = body.state.find(part => part?.selectedComparison);
   expect(prompt.selectedComparison).toEqual({ human: 'и', machine: '' });
-  expect(prompt.surroundingContext).toEqual({ before: '… буду меняться ', after: ' подстраиваться и потом …' });
-  expect(prompt.asrTranscript).toBe('буду меняться подстраиваться и потом');
+  expect(prompt.surroundingContext).toEqual({ before: '… буду красить ', after: ' лакировать и потом …' });
+  expect(prompt.asrTranscript).toBe('буду красить лакировать и потом');
   const audio = body.state.find(part => part?.type === 'input_audio');
   expect(wavDuration(audio.input_audio.data)).toBeCloseTo(alignment.contextEndSeconds - alignment.contextStartSeconds, 3);
   expect(await localAsrCalls(babel, page)).toHaveLength(2);

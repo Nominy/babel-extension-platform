@@ -346,7 +346,15 @@ test('closing one network fence releases its upstream sockets without borrowing 
 
 test('assembled Gold hosts preserve native PCM and reject invalid audio in real and disposable placeholder modes', async t => {
   const gold = productDir('gold'), requireGold = productRequire('gold');
-  const installedRuntime = requireGold.resolve('@nominy/babel-inference-runtime/runtime');
+  let installedRuntime;
+  try {
+    installedRuntime = requireGold.resolve('@nominy/babel-inference-runtime/runtime');
+    requireGold.resolve('esbuild');
+  } catch (error) {
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    t.skip('Requires the sibling Gold Drafting checkout with its npm dependencies installed.');
+    return;
+  }
   const originalRuntime = await readFile(installedRuntime);
   const originalHost = await readFile(path.join(gold, 'src/core/inference-host.ts'));
   const { build } = requireGold('esbuild');
